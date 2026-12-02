@@ -1,0 +1,29 @@
+<resources>
+    <string name="app_name">MathStep</string>
+    <string name="nav_input">Entrada</string>
+    <string name="nav_solution">Solución</string>
+    <string name="nav_graph">Gráfica</string>
+    <string name="nav_history">Historial</string>
+    <string name="hero_title">Resolución matemática y científica paso a paso</string>
+    <string name="hero_subtitle">Introduce ecuaciones o sube una foto del ejercicio. Obtén cada regla explicada, fracciones irreducibles y gráficas interactivas.</string>
+    <string name="quick_examples_title">Ejemplos rápidos</string>
+    <string name="mode_write">Escribir ecuación</string>
+    <string name="mode_image">Subir imagen</string>
+    <string name="toggle_light_mode">Modo claro</string>
+    <string name="toggle_dark_mode">Modo oscuro</string>
+    <string name="solve_cta">Resolver paso a paso</string>
+    <string name="solving_title">Resolviendo ejercicio paso a paso</string>
+    <string name="solving_subtitle">Analizando el enunciado, aplicando propiedades matemáticas y verificando fracciones irreducibles.</string>
+    <string name="error_empty_input">Escribe una ecuación o problema antes de resolver.</string>
+    <string name="error_empty_image">Selecciona una foto del ejercicio o escribe una indicación para resolverlo.</string>
+    <string name="tutorial_mode_label">Modo tutorial</string>
+    <string name="guided_mode_label">Guiado paso a paso</string>
+    <string name="view_all_steps_label">Ver todos</string>
+    <string name="copy_latex_label">Copiar</string>
+    <string name="copied_label">Copiado</string>
+    <string name="history_title">Ejercicios recientes</string>
+    <string name="history_clear">Limpiar historial</string>
+    <string name="history_empty">Aún no has resuelto ejercicios en esta sesión. Tus ejercicios recientes aparecerán aquí para volver a consultarlos al instante.</string>
+    <string name="graph_title">Plano cartesiano interactivo</string>
+    <string name="graph_subtitle">Arrastra para desplazarte, pellizca para hacer zoom o toca la curva para medir coordenadas.</string>
+</resources>

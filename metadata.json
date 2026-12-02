@@ -1,0 +1,6 @@
+{
+  "name": "MathStep",
+  "description": "Plataforma educativa móvil para resolver problemas de matemáticas y ciencias paso a paso con renderizado matemático, simplificación exacta de fracciones y gráficas cartesianas interactivas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

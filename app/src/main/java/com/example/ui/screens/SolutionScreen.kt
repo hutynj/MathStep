@@ -1,9 +1,15 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,40 +26,51 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import android.content.Intent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.AutoGraph
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FormatListNumbered
-import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -62,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.MathStepUiState
 import com.example.SolutionUiState
+import com.example.export.SolutionExporter
 import com.example.model.MathOperatorDef
 import com.example.model.MathSolution
 import com.example.ui.components.MathFormulaView
@@ -70,6 +88,7 @@ import com.example.ui.components.OrbitLoadingIndicator
 import com.example.ui.theme.IbmPlexMonoFontFamily
 import com.example.ui.theme.LocalMathStepColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun SolutionScreen(
@@ -85,6 +104,9 @@ fun SolutionScreen(
     onToggleGuidedMode: () -> Unit,
     onStepBack: () -> Unit,
     onStepForward: () -> Unit,
+    onPracticeSimilar: () -> Unit = {},
+    onOpenOfflineCalculator: () -> Unit = {},
+    onEditProblem: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val extraColors = LocalMathStepColors.current
@@ -188,7 +210,9 @@ fun SolutionScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(
                                 onClick = onRetry,
-                                modifier = Modifier.heightIn(min = 44.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Icon(
@@ -197,15 +221,33 @@ fun SolutionScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Intentar de nuevo")
+                                Text("Reintentar", maxLines = 1)
                             }
-                            Button(
+                            OutlinedButton(
                                 onClick = onGoToInput,
-                                modifier = Modifier.heightIn(min = 44.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
-                                Text("Volver a Entrada")
+                                Text("Volver a Entrada", maxLines = 1)
                             }
+                        }
+                        Button(
+                            onClick = onOpenOfflineCalculator,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("open_offline_calculator_button"),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Calculate,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Abrir calculadora científica offline")
                         }
                     }
                 }
@@ -234,7 +276,7 @@ fun SolutionScreen(
                             color = MaterialTheme.colorScheme.primaryContainer
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.MenuBook,
+                                imageVector = Icons.AutoMirrored.Outlined.MenuBook,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(10.dp)
@@ -247,7 +289,7 @@ fun SolutionScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Escribe una ecuación con el teclado matemático, sube una foto del ejercicio o elige uno de los ejemplos rápidos en Entrada para ver el procedimiento completo.",
+                            text = "Usa la calculadora científica o sube una foto del ejercicio para ver el procedimiento completo.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -298,6 +340,8 @@ fun SolutionScreen(
                 onToggleGuidedMode = onToggleGuidedMode,
                 onStepBack = onStepBack,
                 onStepForward = onStepForward,
+                onPracticeSimilar = onPracticeSimilar,
+                onEditProblem = onEditProblem,
                 modifier = modifier
             )
         }
@@ -320,6 +364,7 @@ private fun PillarRow(title: String, desc: String) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SolutionContent(
     solution: MathSolution,
@@ -337,11 +382,18 @@ private fun SolutionContent(
     onToggleGuidedMode: () -> Unit,
     onStepBack: () -> Unit,
     onStepForward: () -> Unit,
+    onPracticeSimilar: () -> Unit,
+    onEditProblem: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val extraColors = LocalMathStepColors.current
     val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
     var copied by remember(solution.id) { mutableStateOf(false) }
+    var showExportSheet by remember(solution.id) { mutableStateOf(false) }
+    var exportingFormat by remember(solution.id) { mutableStateOf<String?>(null) }
+    var exportError by remember(solution.id) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(copied) {
         if (copied) {
@@ -350,10 +402,12 @@ private fun SolutionContent(
         }
     }
 
-    val displayedSteps = if (guidedMode) {
-        solution.steps.take(visibleSteps.coerceIn(1, solution.steps.size))
-    } else {
-        solution.steps
+    val displayedSteps = remember(solution.id, solution.steps, guidedMode, visibleSteps) {
+        if (guidedMode) {
+            solution.steps.take(visibleSteps.coerceIn(1, solution.steps.size))
+        } else {
+            solution.steps
+        }
     }
 
     Column(
@@ -538,11 +592,36 @@ private fun SolutionContent(
                         )
                     }
 
+                    OutlinedButton(
+                        onClick = {
+                            exportError = null
+                            showExportSheet = true
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("export_solution_chip"),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, extraColors.cardBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = extraColors.formulaSurface,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Share,
+                            contentDescription = "Exportar solución como imagen o PDF",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Exportar", style = MaterialTheme.typography.labelMedium)
+                    }
+
                     if (solution.graphSpec != null) {
                         OutlinedButton(
                             onClick = onGoToGraph,
                             modifier = Modifier
-                                .heightIn(min = 40.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("open_graph_button"),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             shape = RoundedCornerShape(8.dp),
@@ -706,11 +785,34 @@ private fun SolutionContent(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = "Planteamiento del ejercicio",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Planteamiento del ejercicio",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(
+                                onClick = onEditProblem,
+                                modifier = Modifier
+                                    .heightIn(min = 36.dp)
+                                    .testTag("edit_problem_button"),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, extraColors.cardBorder)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = "Editar números de la operación",
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Editar números", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
                         MathFormulaView(
                             latex = solution.problemLatex,
                             fontSize = 18.sp,
@@ -775,77 +877,96 @@ private fun SolutionContent(
             }
         }
 
-        // Step-by-Step Cards
-        displayedSteps.forEach { step ->
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, extraColors.cardBorder)
+        // Step-by-Step Cards with smooth staggered fade-in & slide-up entrance
+        displayedSteps.forEachIndexed { index, step ->
+            val stepVisibleState = remember(solution.id, step.stepNumber) {
+                MutableTransitionState(false).apply { targetState = true }
+            }
+            val delayMs = if (guidedMode && index > 0) 0 else (index.coerceAtMost(6) * 55)
+            AnimatedVisibility(
+                visibleState = stepVisibleState,
+                enter = fadeIn(
+                    animationSpec = tween(durationMillis = 320, delayMillis = delayMs)
+                ) + slideInVertically(
+                    animationSpec = tween(
+                        durationMillis = 360,
+                        delayMillis = delayMs,
+                        easing = FastOutSlowInEasing
+                    ),
+                    initialOffsetY = { fullHeight -> (fullHeight * 0.22f).toInt().coerceAtLeast(24) }
+                )
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, extraColors.cardBorder),
+                    modifier = Modifier.testTag("solution_step_card_${step.stepNumber}")
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
-                            modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top
                         ) {
-                            Text(
-                                text = "Paso ${step.stepNumber}",
-                                fontFamily = IbmPlexMonoFontFamily,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = step.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Paso ${step.stepNumber}",
+                                    fontFamily = IbmPlexMonoFontFamily,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = step.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
-                    }
 
-                    MathRichText(
-                        text = step.ruleApplied,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    MathRichText(
-                        text = step.explanation,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = extraColors.formulaSurface,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                            MathFormulaView(
-                                latex = step.mathLatex,
-                                fontSize = 17.sp,
-                                tutorialMode = tutorialMode,
-                                onOperatorClick = onOperatorClick
-                            )
-                        }
-                    }
-
-                    if (!step.simplificationNote.isNullOrBlank()) {
-                        Text(
-                            text = "Simplificación verificada: ${step.simplificationNote}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = extraColors.emeraldAccent
+                        MathRichText(
+                            text = step.ruleApplied,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+
+                        MathRichText(
+                            text = step.explanation,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = extraColors.formulaSurface,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                MathFormulaView(
+                                    latex = step.mathLatex,
+                                    fontSize = 17.sp,
+                                    tutorialMode = tutorialMode,
+                                    onOperatorClick = onOperatorClick
+                                )
+                            }
+                        }
+
+                        if (!step.simplificationNote.isNullOrBlank()) {
+                            Text(
+                                text = "Simplificación verificada: ${step.simplificationNote}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = extraColors.emeraldAccent
+                            )
+                        }
                     }
                 }
             }
@@ -853,6 +974,24 @@ private fun SolutionContent(
 
         // Final Irreducible / Split Result Card
         if (!guidedMode || visibleSteps >= solution.steps.size) {
+            val finalVisibleState = remember(solution.id, visibleSteps >= solution.steps.size) {
+                MutableTransitionState(false).apply { targetState = true }
+            }
+            val finalDelayMs = if (guidedMode) 40 else (displayedSteps.size.coerceAtMost(6) * 55)
+            AnimatedVisibility(
+                visibleState = finalVisibleState,
+                enter = fadeIn(
+                    animationSpec = tween(durationMillis = 340, delayMillis = finalDelayMs)
+                ) + slideInVertically(
+                    animationSpec = tween(
+                        durationMillis = 380,
+                        delayMillis = finalDelayMs,
+                        easing = FastOutSlowInEasing
+                    ),
+                    initialOffsetY = { fullHeight -> (fullHeight * 0.2f).toInt().coerceAtLeast(24) }
+                )
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             val isOnlyPowers = preferSymbolicForm || solution.isOnlyPowersResult
             val fullNumLatex = solution.fullNumberLatex ?: solution.exactResultLatex
             val powFormLatex = solution.powerFormLatex
@@ -985,7 +1124,7 @@ private fun SolutionContent(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = if (powFormLatex!!.contains("^")) "Potencia" else "Forma exacta",
+                                    text = if (powFormLatex.contains("^")) "Potencia" else "Forma exacta",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = extraColors.onEmeraldContainer
@@ -1016,6 +1155,50 @@ private fun SolutionContent(
                 }
             }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onPracticeSimilar,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("practice_similar_button"),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Practicar similar", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        exportError = null
+                        showExportSheet = true
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("share_solution_button"),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, extraColors.cardBorder)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Share,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Exportar / Compartir", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+            }
+
             OutlinedButton(
                 onClick = onGoToInput,
                 modifier = Modifier
@@ -1033,16 +1216,231 @@ private fun SolutionContent(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Resolver otra ecuación", style = MaterialTheme.typography.labelLarge)
             }
+                }
+            }
+        }
+    }
+
+    if (showExportSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = {
+                if (exportingFormat == null) showExportSheet = false
+            },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Exportar solución",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Genera una imagen nítida o un documento PDF con todos los pasos para guardar o compartir.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (exportError != null) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = exportError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
+                ExportOptionCard(
+                    title = "Compartir como Imagen (PNG)",
+                    subtitle = "Lámina vertical en alta resolución lista para WhatsApp o galería",
+                    icon = Icons.Outlined.Image,
+                    isLoading = exportingFormat == "PNG",
+                    enabled = exportingFormat == null,
+                    testTag = "export_image_button",
+                    onClick = {
+                        exportError = null
+                        exportingFormat = "PNG"
+                        scope.launch {
+                            val result = SolutionExporter.exportAsShareableImage(
+                                context = context,
+                                solution = solution,
+                                preferSymbolicForm = preferSymbolicForm
+                            )
+                            exportingFormat = null
+                            result.fold(
+                                onSuccess = { uri ->
+                                    showExportSheet = false
+                                    val launched = SolutionExporter.shareExportedFile(
+                                        context = context,
+                                        uri = uri,
+                                        mimeType = "image/png",
+                                        chooserTitle = "Compartir imagen de la solución",
+                                        subject = "MathStep: ${solution.title}"
+                                    )
+                                    if (!launched) {
+                                        exportError = "No hay aplicaciones disponibles para compartir imágenes."
+                                    }
+                                },
+                                onFailure = { err ->
+                                    exportError = "No se pudo generar la imagen: ${err.localizedMessage ?: "error desconocido"}"
+                                }
+                            )
+                        }
+                    }
+                )
+
+                ExportOptionCard(
+                    title = "Generar y compartir PDF",
+                    subtitle = "Documento A4 multipágina con pasos numerados y resultado final",
+                    icon = Icons.Outlined.PictureAsPdf,
+                    isLoading = exportingFormat == "PDF",
+                    enabled = exportingFormat == null,
+                    testTag = "export_pdf_button",
+                    onClick = {
+                        exportError = null
+                        exportingFormat = "PDF"
+                        scope.launch {
+                            val result = SolutionExporter.exportAsPdf(
+                                context = context,
+                                solution = solution,
+                                preferSymbolicForm = preferSymbolicForm
+                            )
+                            exportingFormat = null
+                            result.fold(
+                                onSuccess = { uri ->
+                                    showExportSheet = false
+                                    val launched = SolutionExporter.shareExportedFile(
+                                        context = context,
+                                        uri = uri,
+                                        mimeType = "application/pdf",
+                                        chooserTitle = "Compartir PDF de la solución",
+                                        subject = "MathStep: ${solution.title}"
+                                    )
+                                    if (!launched) {
+                                        exportError = "No hay aplicaciones disponibles para compartir archivos PDF."
+                                    }
+                                },
+                                onFailure = { err ->
+                                    exportError = "No se pudo generar el PDF: ${err.localizedMessage ?: "error desconocido"}"
+                                }
+                            )
+                        }
+                    }
+                )
+
+                ExportOptionCard(
+                    title = "Compartir texto / LaTeX",
+                    subtitle = "Resumen legible en texto plano para copiar o enviar",
+                    icon = Icons.Outlined.Description,
+                    isLoading = false,
+                    enabled = exportingFormat == null,
+                    testTag = "share_text_button",
+                    onClick = {
+                        showExportSheet = false
+                        val shareText = buildShareSummaryText(solution)
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "MathStep: ${solution.title}")
+                            putExtra(Intent.EXTRA_TEXT, shareText)
+                        }
+                        context.startActivity(Intent.createChooser(sendIntent, "Compartir solución"))
+                    }
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun Box(
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit
+private fun ExportOptionCard(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    isLoading: Boolean,
+    enabled: Boolean,
+    testTag: String,
+    onClick: () -> Unit
 ) {
-    androidx.compose.foundation.layout.Box(modifier = modifier) {
-        content()
+    val extraColors = LocalMathStepColors.current
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(12.dp),
+        color = extraColors.formulaSurface,
+        border = BorderStroke(1.dp, extraColors.cardBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    strokeWidth = 2.5.dp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+private fun buildShareSummaryText(solution: MathSolution): String = buildString {
+    appendLine("${solution.title} (${solution.topic})")
+    appendLine("Problema: ${SolutionExporter.formatLatexForExport(solution.problemLatex)}")
+    appendLine()
+    solution.steps.forEach { s ->
+        appendLine("Paso ${s.stepNumber}: ${s.title}")
+        appendLine("  ${s.explanation}")
+        appendLine("  ${SolutionExporter.formatLatexForExport(s.mathLatex)}")
+    }
+    appendLine()
+    appendLine("Resultado: ${SolutionExporter.formatLatexForExport(solution.exactResultLatex)}")
+    if (!solution.powerFormLatex.isNullOrBlank() && solution.powerFormLatex != solution.exactResultLatex) {
+        appendLine("Potencia: ${SolutionExporter.formatLatexForExport(solution.powerFormLatex)}")
+    }
+    if (!solution.decimalApproximation.isNullOrBlank()) {
+        appendLine("Aproximación: ${solution.decimalApproximation}")
     }
 }

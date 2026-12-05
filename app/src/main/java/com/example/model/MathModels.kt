@@ -3,6 +3,16 @@ package com.example.model
 import org.json.JSONArray
 import org.json.JSONObject
 
+enum class AngleUnit(val shortLabel: String) {
+    DEG("DEG"),
+    RAD("RAD");
+
+    companion object {
+        fun fromRaw(raw: String?): AngleUnit =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: DEG
+    }
+}
+
 data class MathStep(
     val stepNumber: Int,
     val title: String,
@@ -283,17 +293,19 @@ object MathSolutionJson {
         val stepsList = mutableListOf<MathStep>()
         val stepsArr = obj.optJSONArray("steps")
         if (stepsArr != null) {
-            for (i in 0 until stepsArr.length()) {
+            val maxSteps = stepsArr.length().coerceAtMost(25)
+            for (i in 0 until maxSteps) {
                 val s = stepsArr.optJSONObject(i) ?: continue
                 stepsList.add(
                     MathStep(
                         stepNumber = s.optInt("stepNumber", i + 1),
-                        title = s.optString("title", "Paso ${i + 1}"),
-                        ruleApplied = s.optString("ruleApplied", "Procedimiento"),
-                        explanation = s.optString("explanation", ""),
-                        mathLatex = s.optString("mathLatex", ""),
+                        title = s.optString("title", "Paso ${i + 1}").take(250),
+                        ruleApplied = s.optString("ruleApplied", "Procedimiento").take(250),
+                        explanation = s.optString("explanation", "").take(1000),
+                        mathLatex = s.optString("mathLatex", "").take(2000),
                         simplificationNote = s.optString("simplificationNote")
                             .takeIf { it.isNotBlank() && it != "null" }
+                            ?.take(400)
                     )
                 )
             }

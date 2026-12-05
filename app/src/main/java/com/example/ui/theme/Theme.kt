@@ -25,7 +25,25 @@ data class MathStepExtraColors(
     val operatorHighlightBg: Color,
     val graphGrid: Color,
     val graphAxis: Color,
-    val graphLabel: Color
+    val graphLabel: Color,
+    val calcMemoryBg: Color,
+    val calcMemoryFg: Color,
+    val calcSciBg: Color,
+    val calcSciFg: Color,
+    val calcClearBg: Color,
+    val calcClearFg: Color,
+    val calcDigitBg: Color,
+    val calcDigitFg: Color,
+    val calcOpBg: Color,
+    val calcOpFg: Color,
+    val calcEqualsBg: Color,
+    val calcEqualsFg: Color,
+    val calcEqBg: Color,
+    val calcEqFg: Color,
+    val calcAlgebraBg: Color,
+    val calcAlgebraFg: Color,
+    val calcConstBg: Color,
+    val calcConstFg: Color
 )
 
 val LocalMathStepColors = staticCompositionLocalOf {
@@ -43,7 +61,25 @@ val LocalMathStepColors = staticCompositionLocalOf {
         operatorHighlightBg = Color(0x220284C7),
         graphGrid = Slate200,
         graphAxis = Slate400,
-        graphLabel = Slate600
+        graphLabel = Slate600,
+        calcMemoryBg = Slate200,
+        calcMemoryFg = Slate900,
+        calcSciBg = Slate900,
+        calcSciFg = Color.White,
+        calcClearBg = Red50,
+        calcClearFg = Red600,
+        calcDigitBg = Sky50,
+        calcDigitFg = Slate900,
+        calcOpBg = Emerald50,
+        calcOpFg = Emerald800,
+        calcEqualsBg = Emerald600,
+        calcEqualsFg = Color.White,
+        calcEqBg = Violet600,
+        calcEqFg = Color.White,
+        calcAlgebraBg = Color(0xFFF5F3FF),
+        calcAlgebraFg = Color(0xFF5B21B6),
+        calcConstBg = Color(0xFFFFFBEB),
+        calcConstFg = Color(0xFF92400E)
     )
 }
 
@@ -118,7 +154,25 @@ fun MathStepTheme(
             operatorHighlightBg = Color(0x2E38BDF8),
             graphGrid = Slate800,
             graphAxis = Slate500,
-            graphLabel = Slate400
+            graphLabel = Slate400,
+            calcMemoryBg = Slate800,
+            calcMemoryFg = Slate100,
+            calcSciBg = Slate950,
+            calcSciFg = Slate100,
+            calcClearBg = Red950,
+            calcClearFg = Red400,
+            calcDigitBg = Sky950,
+            calcDigitFg = Sky300,
+            calcOpBg = Emerald950,
+            calcOpFg = Emerald200,
+            calcEqualsBg = Emerald600,
+            calcEqualsFg = Color.White,
+            calcEqBg = Violet600,
+            calcEqFg = Color.White,
+            calcAlgebraBg = Color(0xFF2E1065),
+            calcAlgebraFg = Color(0xFFDDD6FE),
+            calcConstBg = Color(0xFF451A03),
+            calcConstFg = Color(0xFFFDE68A)
         )
     } else {
         MathStepExtraColors(
@@ -135,7 +189,25 @@ fun MathStepTheme(
             operatorHighlightBg = Color(0x220284C7),
             graphGrid = Slate200,
             graphAxis = Slate400,
-            graphLabel = Slate600
+            graphLabel = Slate600,
+            calcMemoryBg = Slate200,
+            calcMemoryFg = Slate900,
+            calcSciBg = Slate900,
+            calcSciFg = Color.White,
+            calcClearBg = Red50,
+            calcClearFg = Red600,
+            calcDigitBg = Sky50,
+            calcDigitFg = Slate900,
+            calcOpBg = Emerald50,
+            calcOpFg = Emerald800,
+            calcEqualsBg = Emerald600,
+            calcEqualsFg = Color.White,
+            calcEqBg = Violet600,
+            calcEqFg = Color.White,
+            calcAlgebraBg = Color(0xFFF5F3FF),
+            calcAlgebraFg = Color(0xFF5B21B6),
+            calcConstBg = Color(0xFFFFFBEB),
+            calcConstFg = Color(0xFF92400E)
         )
     }
 

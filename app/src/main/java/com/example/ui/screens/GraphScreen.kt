@@ -40,11 +40,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import android.util.LruCache
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +59,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -67,6 +70,7 @@ import androidx.compose.ui.unit.sp
 import com.example.MathStepUiState
 import com.example.SolutionUiState
 import com.example.math.MathEval
+import com.example.model.AngleUnit
 import com.example.model.GraphFunction
 import com.example.model.PointKind
 import com.example.ui.theme.Amber600
@@ -122,9 +126,11 @@ fun GraphScreen(
         }
     }
 
-    val compiledFunctions = remember(activeFunctions) {
+    val compiledFunctions = remember(activeFunctions, uiState.angleUnit) {
+        val useDegrees = uiState.angleUnit == AngleUnit.DEG
         activeFunctions.mapNotNull { fn ->
-            val lambda = MathEval.compileMathExpression(fn.expr) ?: return@mapNotNull null
+            val lambda = MathEval.compileMathExpression(fn.expr, useDegrees = useDegrees)
+                ?: return@mapNotNull null
             Triple(fn, parseHexColor(fn.colorHex), lambda)
         }
     }
@@ -149,6 +155,33 @@ fun GraphScreen(
     }
 
     val textMeasurer = rememberTextMeasurer()
+    val latestXRange by rememberUpdatedState(xRange)
+    val latestYRange by rememberUpdatedState(yRange)
+    val curvePath = remember { Path() }
+    val labelStyle = remember(extraColors.graphLabel) {
+        TextStyle(
+            fontFamily = IbmPlexMonoFontFamily,
+            fontSize = 10.sp,
+            color = extraColors.graphLabel
+        )
+    }
+    val axisTitleStyle = remember(labelStyle) {
+        labelStyle.copy(fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
+    }
+    val ptLabelStyle = remember(extraColors.graphLabel) {
+        TextStyle(
+            fontFamily = IbmPlexMonoFontFamily,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = extraColors.graphLabel
+        )
+    }
+    val xTitle = remember(axisTitleStyle, textMeasurer) { textMeasurer.measure("x", axisTitleStyle) }
+    val yTitle = remember(axisTitleStyle, textMeasurer) { textMeasurer.measure("y", axisTitleStyle) }
+    val tickLayoutCache = remember(labelStyle, textMeasurer) { LruCache<String, TextLayoutResult>(96) }
+    val pointLayouts = remember(points, ptLabelStyle, textMeasurer) {
+        points.map { textMeasurer.measure(it.label, ptLabelStyle) }
+    }
 
     Column(
         modifier = modifier
@@ -316,17 +349,19 @@ fun GraphScreen(
                                 .aspectRatio(1.25f)
                                 .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
                                 .testTag("cartesian_graph_canvas")
-                                .pointerInput(xRange, yRange) {
+                                .pointerInput(Unit) {
                                     detectTransformGestures { _, pan, zoom, _ ->
-                                        val spanX = xRange.second - xRange.first
-                                        val spanY = yRange.second - yRange.first
+                                        val curX = latestXRange
+                                        val curY = latestYRange
+                                        val spanX = curX.second - curX.first
+                                        val spanY = curY.second - curY.first
                                         val dxMath = (pan.x / size.width.toFloat()) * spanX
                                         val dyMath = (pan.y / size.height.toFloat()) * spanY
 
-                                        var newXMin = xRange.first - dxMath
-                                        var newXMax = xRange.second - dxMath
-                                        var newYMin = yRange.first + dyMath
-                                        var newYMax = yRange.second + dyMath
+                                        var newXMin = curX.first - dxMath
+                                        var newXMax = curX.second - dxMath
+                                        var newYMin = curY.first + dyMath
+                                        var newYMax = curY.second + dyMath
 
                                         if (zoom != 1f && zoom > 0f) {
                                             val cx = (newXMin + newXMax) / 2.0
@@ -344,10 +379,12 @@ fun GraphScreen(
                                         yRange = newYMin to newYMax
                                     }
                                 }
-                                .pointerInput(xRange, yRange) {
+                                .pointerInput(Unit) {
                                     detectTapGestures { tapOffset ->
-                                        val mx = xRange.first + (tapOffset.x / size.width) * (xRange.second - xRange.first)
-                                        val my = yRange.second - (tapOffset.y / size.height) * (yRange.second - yRange.first)
+                                        val curX = latestXRange
+                                        val curY = latestYRange
+                                        val mx = curX.first + (tapOffset.x / size.width) * (curX.second - curX.first)
+                                        val my = curY.second - (tapOffset.y / size.height) * (curY.second - curY.first)
                                         cursorMathPos = mx to my
                                     }
                                 }
@@ -356,38 +393,42 @@ fun GraphScreen(
                             val h = size.height
                             if (w <= 0f || h <= 0f) return@Canvas
 
-                            fun toPxX(x: Double): Float =
-                                (((x - xRange.first) / (xRange.second - xRange.first)) * w).toFloat()
+                            val xMin = xRange.first
+                            val xMax = xRange.second
+                            val yMin = yRange.first
+                            val yMax = yRange.second
+                            val xSpan = xMax - xMin
+                            val ySpan = yMax - yMin
 
-                            fun toPxY(y: Double): Float =
-                                (((yRange.second - y) / (yRange.second - yRange.first)) * h).toFloat()
+                            fun toPxX(x: Double): Float = (((x - xMin) / xSpan) * w).toFloat()
+                            fun toPxY(y: Double): Float = (((yMax - y) / ySpan) * h).toFloat()
+
+                            fun measureTick(txt: String): TextLayoutResult {
+                                return tickLayoutCache.get(txt) ?: textMeasurer.measure(txt, labelStyle).also {
+                                    tickLayoutCache.put(txt, it)
+                                }
+                            }
 
                             val originX = toPxX(0.0)
                             val originY = toPxY(0.0)
 
-                            val xStep = chooseGridStep(xRange.second - xRange.first)
-                            val yStep = chooseGridStep(yRange.second - yRange.first)
-
-                            val labelStyle = TextStyle(
-                                fontFamily = IbmPlexMonoFontFamily,
-                                fontSize = 10.sp,
-                                color = extraColors.graphLabel
-                            )
+                            val xStep = chooseGridStep(xSpan)
+                            val yStep = chooseGridStep(ySpan)
+                            val gridStrokePx = 1.dp.toPx()
 
                             // Vertical gridlines
-                            val startX = ceil(xRange.first / xStep) * xStep
+                            val startX = ceil(xMin / xStep) * xStep
                             var gx = startX
-                            while (gx <= xRange.second + xStep * 0.001) {
+                            while (gx <= xMax + xStep * 0.001) {
                                 val px = toPxX(gx)
                                 drawLine(
                                     color = extraColors.graphGrid,
                                     start = Offset(px, 0f),
                                     end = Offset(px, h),
-                                    strokeWidth = 1.dp.toPx()
+                                    strokeWidth = gridStrokePx
                                 )
                                 if (abs(gx) > 1e-6) {
-                                    val txt = MathEval.formatPlotNumber(gx)
-                                    val measured = textMeasurer.measure(txt, labelStyle)
+                                    val measured = measureTick(MathEval.formatPlotNumber(gx))
                                     val textY = originY.coerceIn(4f, h - measured.size.height - 4f)
                                     val textX = (px + 4f).coerceIn(2f, w - measured.size.width - 2f)
                                     drawText(measured, topLeft = Offset(textX, textY))
@@ -396,19 +437,18 @@ fun GraphScreen(
                             }
 
                             // Horizontal gridlines
-                            val startY = ceil(yRange.first / yStep) * yStep
+                            val startY = ceil(yMin / yStep) * yStep
                             var gy = startY
-                            while (gy <= yRange.second + yStep * 0.001) {
+                            while (gy <= yMax + yStep * 0.001) {
                                 val py = toPxY(gy)
                                 drawLine(
                                     color = extraColors.graphGrid,
                                     start = Offset(0f, py),
                                     end = Offset(w, py),
-                                    strokeWidth = 1.dp.toPx()
+                                    strokeWidth = gridStrokePx
                                 )
                                 if (abs(gy) > 1e-6) {
-                                    val txt = MathEval.formatPlotNumber(gy)
-                                    val measured = textMeasurer.measure(txt, labelStyle)
+                                    val measured = measureTick(MathEval.formatPlotNumber(gy))
                                     val textX = (originX + 5f).coerceIn(4f, w - measured.size.width - 4f)
                                     val textY = (py - measured.size.height - 2f).coerceIn(2f, h - measured.size.height - 2f)
                                     drawText(measured, topLeft = Offset(textX, textY))
@@ -417,12 +457,13 @@ fun GraphScreen(
                             }
 
                             // X & Y Axes
+                            val axisStrokePx = 1.6.dp.toPx()
                             if (originX in 0f..w) {
                                 drawLine(
                                     color = extraColors.graphAxis,
                                     start = Offset(originX, 0f),
                                     end = Offset(originX, h),
-                                    strokeWidth = 1.6.dp.toPx()
+                                    strokeWidth = axisStrokePx
                                 )
                             }
                             if (originY in 0f..h) {
@@ -430,13 +471,11 @@ fun GraphScreen(
                                     color = extraColors.graphAxis,
                                     start = Offset(0f, originY),
                                     end = Offset(w, originY),
-                                    strokeWidth = 1.6.dp.toPx()
+                                    strokeWidth = axisStrokePx
                                 )
                             }
 
                             // Axis letters x / y
-                            val axisTitleStyle = labelStyle.copy(fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
-                            val xTitle = textMeasurer.measure("x", axisTitleStyle)
                             drawText(
                                 xTitle,
                                 topLeft = Offset(
@@ -444,7 +483,6 @@ fun GraphScreen(
                                     (originY - xTitle.size.height - 4f).coerceIn(4f, h - xTitle.size.height - 4f)
                                 )
                             )
-                            val yTitle = textMeasurer.measure("y", axisTitleStyle)
                             drawText(
                                 yTitle,
                                 topLeft = Offset(
@@ -455,45 +493,46 @@ fun GraphScreen(
 
                             // Function Curves (360 samples with asymptote clipping)
                             val samples = 360
-                            val ySpan = yRange.second - yRange.first
-                            val yMid = (yRange.first + yRange.second) / 2.0
+                            val yMid = (yMin + yMax) / 2.0
                             val clipLimit = ySpan * 4.0
+                            val jumpLimit = ySpan * 1.5
+                            val curveStroke = Stroke(
+                                width = 2.6.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
 
                             compiledFunctions.forEach { (_, curveColor, fn) ->
-                                val path = Path()
+                                curvePath.reset()
                                 var inSegment = false
                                 var prevY: Double? = null
 
                                 for (i in 0..samples) {
-                                    val x = xRange.first + (i.toDouble() / samples) * (xRange.second - xRange.first)
+                                    val x = xMin + (i.toDouble() / samples) * xSpan
                                     val y = fn(x)
                                     if (!y.isFinite() || abs(y - yMid) > clipLimit) {
                                         inSegment = false
                                         prevY = null
                                         continue
                                     }
-                                    if (prevY != null && abs(y - prevY) > ySpan * 1.5) {
+                                    if (prevY != null && abs(y - prevY) > jumpLimit) {
                                         inSegment = false
                                     }
                                     val px = toPxX(x)
                                     val py = toPxY(y)
                                     if (!inSegment) {
-                                        path.moveTo(px, py)
+                                        curvePath.moveTo(px, py)
                                         inSegment = true
                                     } else {
-                                        path.lineTo(px, py)
+                                        curvePath.lineTo(px, py)
                                     }
                                     prevY = y
                                 }
 
                                 drawPath(
-                                    path = path,
+                                    path = curvePath,
                                     color = curveColor,
-                                    style = Stroke(
-                                        width = 2.6.dp.toPx(),
-                                        cap = StrokeCap.Round,
-                                        join = StrokeJoin.Round
-                                    )
+                                    style = curveStroke
                                 )
                             }
 
@@ -504,8 +543,10 @@ fun GraphScreen(
                                     color = extraColors.graphAxis.copy(alpha = 0.55f),
                                     start = Offset(px, 0f),
                                     end = Offset(px, h),
-                                    strokeWidth = 1.dp.toPx()
+                                    strokeWidth = gridStrokePx
                                 )
+                                val outerR = 6.dp.toPx()
+                                val innerR = 4.2.dp.toPx()
                                 compiledFunctions.forEach { (_, curveColor, fn) ->
                                     val cy = fn(cx)
                                     if (cy.isFinite()) {
@@ -513,12 +554,12 @@ fun GraphScreen(
                                         if (py in -20f..(h + 20f)) {
                                             drawCircle(
                                                 color = Color.White,
-                                                radius = 6.dp.toPx(),
+                                                radius = outerR,
                                                 center = Offset(px, py)
                                             )
                                             drawCircle(
                                                 color = curveColor,
-                                                radius = 4.2.dp.toPx(),
+                                                radius = innerR,
                                                 center = Offset(px, py)
                                             )
                                         }
@@ -527,28 +568,24 @@ fun GraphScreen(
                             }
 
                             // Notable Points
-                            val ptLabelStyle = TextStyle(
-                                fontFamily = IbmPlexMonoFontFamily,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = extraColors.graphLabel
-                            )
-                            points.forEach { pt ->
+                            val ptOuterR = 6.5.dp.toPx()
+                            val ptInnerR = 4.5.dp.toPx()
+                            points.forEachIndexed { idx, pt ->
                                 val px = toPxX(pt.x)
                                 val py = toPxY(pt.y)
                                 if (px in -10f..(w + 10f) && py in -10f..(h + 10f)) {
                                     val ptColor = pointKindColor(pt.kind)
                                     drawCircle(
                                         color = Color.White,
-                                        radius = 6.5.dp.toPx(),
+                                        radius = ptOuterR,
                                         center = Offset(px, py)
                                     )
                                     drawCircle(
                                         color = ptColor,
-                                        radius = 4.5.dp.toPx(),
+                                        radius = ptInnerR,
                                         center = Offset(px, py)
                                     )
-                                    val measured = textMeasurer.measure(pt.label, ptLabelStyle)
+                                    val measured = pointLayouts[idx]
                                     val lx = (px + 8f).coerceIn(4f, (w - measured.size.width - 4f).coerceAtLeast(4f))
                                     val ly = (py - measured.size.height - 6f).coerceIn(4f, (h - measured.size.height - 4f).coerceAtLeast(4f))
                                     drawText(measured, topLeft = Offset(lx, ly))

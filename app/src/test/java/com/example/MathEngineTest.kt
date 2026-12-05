@@ -2,6 +2,7 @@ package com.example
 
 import com.example.math.MathEngine
 import com.example.math.MathEval
+import com.example.model.AngleUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -292,6 +293,8 @@ class MathEngineTest {
 
     @Test
     fun solvesNonlinearAndAnyVariableEquationsLocallyUnder50Ms() {
+        // Warm up classloading and JIT once before timing steady-state solver latency
+        MathEngine.solveLocalMathProblem("1 + 1")
         val start = System.nanoTime()
 
         val otherVar = MathEngine.solveLocalMathProblem("3t + 5 = 20")
@@ -373,5 +376,345 @@ class MathEngineTest {
         }
         println(String.format(java.util.Locale.US, "BENCH_TOTAL|%.3f ms|%d casos", totalMs, cases.size))
         assertTrue("Expected all 16 cases under 300ms, got ${totalMs}ms", totalMs < 300.0)
+    }
+
+    @Test
+    fun evaluatesInlineFactorialCubeRootAndLog2InMathEval() {
+        val factFn = MathEval.compileMathExpression("5! + 10")
+        assertNotNull(factFn)
+        assertEquals(130.0, factFn!!(0.0), 1e-6)
+
+        val ratioFn = MathEval.compileMathExpression("6! / 4!")
+        assertNotNull(ratioFn)
+        assertEquals(30.0, ratioFn!!(0.0), 1e-6)
+
+        val sciFn = MathEval.compileMathExpression("cbrt(27) + log2(32)")
+        assertNotNull(sciFn)
+        assertEquals(8.0, sciFn!!(0.0), 1e-6)
+    }
+
+    @Test
+    fun solvesClosedFormExponentialAndLogarithmicEquations() {
+        val expExact = MathEngine.solveLocalMathProblem("2^x = 10")
+        assertNotNull(expExact)
+        assertTrue(expExact!!.exactResultLatex.contains("\\log_{2}(10)"))
+        assertTrue(expExact.decimalApproximation!!.contains("3.3219"))
+        assertTrue(expExact.steps.size >= 6)
+
+        val expImpossible = MathEngine.solveLocalMathProblem("2^x = -5")
+        assertNotNull(expImpossible)
+        assertTrue(expImpossible!!.exactResultLatex.contains("Sin"))
+
+        val lnSol = MathEngine.solveLocalMathProblem("ln(x) = 3")
+        assertNotNull(lnSol)
+        assertTrue(lnSol!!.exactResultLatex.contains("20.0855"))
+        assertEquals("e^{3}", lnSol.powerFormLatex)
+
+        val log2Sol = MathEngine.solveLocalMathProblem("log2(x) = 5")
+        assertNotNull(log2Sol)
+        assertEquals("2^{5}", log2Sol!!.powerFormLatex)
+        assertEquals("32", log2Sol.fullNumberLatex)
+
+        val shiftedExp = MathEngine.solveLocalMathProblem("2^(x + 1) = 16")
+        assertNotNull(shiftedExp)
+        assertEquals("x = 3", shiftedExp!!.exactResultLatex)
+
+        val shiftedLog = MathEngine.solveLocalMathProblem("ln(2x - 4) = 0")
+        assertNotNull(shiftedLog)
+        assertEquals("x = 2.5", shiftedLog!!.exactResultLatex)
+    }
+
+    @Test
+    fun autoCorrectsMalformedEquationsAndVerifiesOrCorrectsEqualities() {
+        val unbalanced = MathEngine.solveLocalMathProblem("corrige: 2(x - 3 = 10")
+        assertNotNull(unbalanced)
+        assertEquals("x = 8", unbalanced!!.exactResultLatex)
+        assertTrue(unbalanced.steps.first().simplificationNote!!.contains("Corrección automática"))
+
+        val commaDec = MathEngine.solveLocalMathProblem("0,5x + 1,5 = 4")
+        assertNotNull(commaDec)
+        assertEquals("x = 5", commaDec!!.exactResultLatex)
+
+        val falseEq = MathEngine.solveLocalMathProblem("3 + 5 = 9")
+        assertNotNull(falseEq)
+        assertTrue(falseEq!!.exactResultLatex.contains("8"))
+        assertTrue(falseEq.decimalApproximation!!.contains("Incorrecta"))
+
+        val trueEq = MathEngine.solveLocalMathProblem("2^3 = 8")
+        assertNotNull(trueEq)
+        assertTrue(trueEq!!.exactResultLatex.contains("Correcta"))
+
+        val identity = MathEngine.solveLocalMathProblem("2(x + 3) = 2x + 6")
+        assertNotNull(identity)
+        assertTrue(identity!!.exactResultLatex.contains("Identidad"))
+
+        val contradiction = MathEngine.solveLocalMathProblem("2(x + 3) = 2x + 5")
+        assertNotNull(contradiction)
+        assertTrue(contradiction!!.exactResultLatex.contains("contradicción"))
+    }
+
+    @Test
+    fun parsesLatexFractionsFromKeyboardInArithmeticAndEquations() {
+        val fracSum = MathEngine.solveLocalMathProblem("\\frac{3}{4} + \\frac{5}{6}")
+        assertNotNull(fracSum)
+        assertEquals("\\frac{19}{12}", fracSum!!.exactResultLatex)
+
+        val eqFrac = MathEngine.solveLocalMathProblem("\\frac{1}{2}x + 3 = 7")
+        assertNotNull(eqFrac)
+        assertEquals("x = 8", eqFrac!!.exactResultLatex)
+        assertEquals("8", eqFrac.fullNumberLatex)
+    }
+
+    @Test
+    fun respectsUnifiedAngleUnitInTrigExpressionsAndEquations() {
+        val degExpr = MathEngine.solveLocalMathProblem("sin(60) + 1", angleUnit = AngleUnit.DEG)
+        assertNotNull(degExpr)
+        assertEquals("1.866", degExpr!!.decimalApproximation)
+
+        val radExpr = MathEngine.solveLocalMathProblem("sin(60) + 1", angleUnit = AngleUnit.RAD)
+        assertNotNull(radExpr)
+        assertEquals("0.6952", radExpr!!.decimalApproximation)
+
+        val degEq = MathEngine.solveLocalMathProblem("sin(x) = 0.5", angleUnit = AngleUnit.DEG)
+        assertNotNull(degEq)
+        assertTrue(degEq!!.exactResultLatex.contains("30"))
+    }
+
+    @Test
+    fun solves2x2SystemsWithFractionsParenthesesAndDetZeroCases() {
+        val fracSys = MathEngine.solveLocalMathProblem("(1/2)x + y = 3; 2(x - y) = 4")
+        assertNotNull(fracSys)
+        assertTrue(fracSys!!.exactResultLatex.contains("\\frac{10}{3}"))
+        assertTrue(fracSys.exactResultLatex.contains("\\frac{4}{3}"))
+
+        val parallel = MathEngine.solveLocalMathProblem("x + y = 2; 2x + 2y = 5")
+        assertNotNull(parallel)
+        assertTrue(parallel!!.exactResultLatex.contains("Sin solución"))
+        assertNotNull(parallel.graphSpec)
+
+        val coincident = MathEngine.solveLocalMathProblem("x + y = 2; 2x + 2y = 4")
+        assertNotNull(coincident)
+        assertTrue(coincident!!.exactResultLatex.contains("Infinitas soluciones"))
+        assertNotNull(coincident.graphSpec)
+    }
+
+    @Test
+    fun solvesPolynomialIntegralsAndRuffiniFactorizationOffline() {
+        val indef = MathEngine.solveLocalMathProblem("integral de 3x^2 - 4x + 5")
+        assertNotNull(indef)
+        assertEquals("Cálculo Integral", indef!!.topic)
+        assertEquals("x^{3} - 2x^{2} + 5x + C", indef.exactResultLatex)
+
+        val def = MathEngine.solveLocalMathProblem("integral de 0 a 2 de 3x^2")
+        assertNotNull(def)
+        assertEquals("8", def!!.exactResultLatex)
+
+        val ruffini = MathEngine.solveLocalMathProblem("factorizar x^3 - 6x^2 + 11x - 6")
+        assertNotNull(ruffini)
+        assertTrue(ruffini!!.exactResultLatex.contains("(x - 1)"))
+        assertTrue(ruffini.exactResultLatex.contains("(x - 2)"))
+        assertTrue(ruffini.exactResultLatex.contains("(x - 3)"))
+    }
+
+    @Test
+    fun regressionChecksForPreviewRuffiniZeroNegExpAndClosedFormTrig() {
+        // 1. Nested parentheses in sqrt/cbrt preview formatting
+        val preview = MathEngine.formatRawPreviewLatex("sqrt(sin(x)) + cbrt((x + 1))")
+        assertEquals("\\sqrt{sin(x)} + \\sqrt[3]{(x + 1)}", preview)
+
+        // 2. Ruffini Step 2 shows polynomial right after extracting common x, before synthetic division
+        val factorCube = MathEngine.solveLocalMathProblem("factorizar x^3 - x")
+        assertNotNull(factorCube)
+        assertEquals("x(x - 1)(x + 1)", factorCube!!.exactResultLatex)
+        assertEquals("x\\left(x^{2} - 1\\right)", factorCube.steps[1].mathLatex)
+
+        // 3. 0^(-2) fails safely without throwing Denominador cero
+        val zeroNeg = MathEngine.solveLocalMathProblem("0^(-2)")
+        assertEquals(null, zeroNeg)
+
+        // 4. Closed-form exponential respects AngleUnit.DEG on constant trig RHS (16 * sin(30°) = 8 -> x = 3)
+        val expDeg = MathEngine.solveLocalMathProblem("2^x = 16 * sin(30)", angleUnit = AngleUnit.DEG)
+        assertNotNull(expDeg)
+        assertEquals("x = 3", expDeg!!.exactResultLatex)
+    }
+
+    @Test
+    fun preservesPowerExpressionsAndNaturalSpanishPowerEquations() {
+        // 1. "2 elevado a dos más 2 elevado a dos" preserves power form (2 x 2^2 = 2^3) alongside 8
+        val naturalPow = MathEngine.solveLocalMathProblem(
+            "2 elevado a dos más 2 elevado a dos",
+            preferSymbolicForm = false,
+            onlyPowers = false
+        )
+        assertNotNull(naturalPow)
+        naturalPow!!
+        assertEquals("2^{2} + 2^{2}", naturalPow.problemLatex)
+        assertEquals("8", naturalPow.fullNumberLatex)
+        assertTrue(naturalPow.powerFormLatex?.contains("2^{2}") == true)
+        assertTrue(naturalPow.powerFormLatex?.contains("2^{3}") == true)
+
+        // 2. Only-powers mode keeps power equivalence without expanding to 8
+        val naturalOnlyPow = MathEngine.solveLocalMathProblem(
+            "2 elevado a dos más 2 elevado a dos",
+            preferSymbolicForm = false,
+            onlyPowers = true
+        )
+        assertNotNull(naturalOnlyPow)
+        naturalOnlyPow!!
+        assertTrue(naturalOnlyPow.exactResultLatex.contains("2 \\times 2^{2}"))
+        assertTrue(naturalOnlyPow.exactResultLatex.contains("2^{3}"))
+        assertEquals(null, naturalOnlyPow.fullNumberLatex)
+
+        // 3. Prime-sum power expression preserves 2^{2} + 3^{2} alongside 13
+        val primePow = MathEngine.solveLocalMathProblem("2^2 + 3^2", preferSymbolicForm = false, onlyPowers = false)
+        assertNotNull(primePow)
+        assertEquals("13", primePow!!.fullNumberLatex)
+        assertEquals("2^{2} + 3^{2}", primePow.powerFormLatex)
+
+        // 4. Power equation x = 2 elevado a dos más 2 elevado a dos keeps power steps & powerFormLatex
+        val eqPow = MathEngine.solveLocalMathProblem("x = 2 elevado a dos más 2 elevado a dos")
+        assertNotNull(eqPow)
+        assertEquals("x = 8", eqPow!!.exactResultLatex)
+        assertTrue(eqPow.powerFormLatex?.contains("2^{3}") == true)
+        assertTrue(eqPow.steps.any { it.mathLatex.contains("2^{2}") })
+
+        // 5. Spanish balanced-paren root phrasing with spaces
+        val spanishRoot = MathEngine.solveLocalMathProblem("raíz cuadrada de (9 + 16) + 1")
+        assertNotNull(spanishRoot)
+        assertEquals("6", spanishRoot!!.exactResultLatex)
+    }
+
+    @Test
+    fun solvesAuditedEdgeCaseEquationsIdentitiesInequalitiesAndExpressionsCorrectly() {
+        // 1. Exponential equations with outer operations (must not swallow '- 8', '+ 1', '3 *', '-')
+        val expSub = MathEngine.solveLocalMathProblem("2^x - 8 = 0")
+        assertNotNull(expSub)
+        assertEquals("x = 3", expSub!!.exactResultLatex)
+
+        val expAdd = MathEngine.solveLocalMathProblem("2^x + 1 = 9")
+        assertNotNull(expAdd)
+        assertEquals("x = 3", expAdd!!.exactResultLatex)
+
+        val expScale = MathEngine.solveLocalMathProblem("3 * 2^x = 12")
+        assertNotNull(expScale)
+        assertEquals("x = 2", expScale!!.exactResultLatex)
+
+        val expNeg = MathEngine.solveLocalMathProblem("-2^x = -8")
+        assertNotNull(expNeg)
+        assertEquals("x = 3", expNeg!!.exactResultLatex)
+
+        // 2. Transcendental & algebraic identities (must detect identity, not 4 discrete roots)
+        val expId = MathEngine.solveLocalMathProblem("2^(2x) = 4^x")
+        assertNotNull(expId)
+        assertTrue(expId!!.exactResultLatex.contains("Identidad"))
+
+        val trigId = MathEngine.solveLocalMathProblem("sin(x)^2 + cos(x)^2 = 1")
+        assertNotNull(trigId)
+        assertTrue(trigId!!.exactResultLatex.contains("Identidad"))
+
+        val polyId = MathEngine.solveLocalMathProblem("(x + 1)^2 = x^2 + 2x + 1")
+        assertNotNull(polyId)
+        assertTrue(polyId!!.exactResultLatex.contains("Identidad"))
+
+        // 3. Log exact fraction & domain-boundary roots
+        val logFrac = MathEngine.solveLocalMathProblem("log(3x) = 1")
+        assertNotNull(logFrac)
+        assertEquals("x = \\frac{10}{3}", logFrac!!.exactResultLatex)
+
+        val lnNeg = MathEngine.solveLocalMathProblem("ln(x) = -5")
+        assertNotNull(lnNeg)
+        assertTrue(lnNeg!!.decimalApproximation!!.contains("0.0067"))
+
+        val smallSqrt = MathEngine.solveLocalMathProblem("sqrt(x) = 0.005")
+        assertNotNull(smallSqrt)
+        assertTrue(smallSqrt!!.exactResultLatex.contains("0.000025") || smallSqrt.decimalApproximation!!.contains("0"))
+
+        // 4. Quadratics with negative a and decimal rational discriminants
+        val negAQuadRad = MathEngine.solveLocalMathProblem("-x^2 + 2x + 1 = 0")
+        assertNotNull(negAQuadRad)
+        assertEquals("x = 1 \\pm \\sqrt{2}", negAQuadRad!!.exactResultLatex)
+
+        val negAQuadComplex = MathEngine.solveLocalMathProblem("-x^2 + 2x - 5 = 0")
+        assertNotNull(negAQuadComplex)
+        assertEquals("x = 1 \\pm 2i", negAQuadComplex!!.exactResultLatex)
+
+        val decRationalQuad = MathEngine.solveLocalMathProblem("0.3x^2 - 0.5x - 0.2 = 0")
+        assertNotNull(decRationalQuad)
+        assertEquals("x_1 = 2,\\quad x_2 = -\\frac{1}{3}", decRationalQuad!!.exactResultLatex)
+
+        // 5. Constant & nonlinear inequalities and !=
+        val powNeqTrue = MathEngine.solveLocalMathProblem("2^3 != 9")
+        assertNotNull(powNeqTrue)
+        assertEquals("Verdadera", powNeqTrue!!.decimalApproximation)
+
+        val powNeqFalse = MathEngine.solveLocalMathProblem("2^3 != 8")
+        assertNotNull(powNeqFalse)
+        assertEquals("Falsa", powNeqFalse!!.decimalApproximation)
+
+        val powLeq = MathEngine.solveLocalMathProblem("2^3 <= 10")
+        assertNotNull(powLeq)
+        assertEquals("Verdadera", powLeq!!.decimalApproximation)
+
+        val alwaysTrueIneq = MathEngine.solveLocalMathProblem("2(x + 1) > 2x + 1")
+        assertNotNull(alwaysTrueIneq)
+        assertTrue(alwaysTrueIneq!!.exactResultLatex.contains("\\forall x"))
+
+        val falseIneq = MathEngine.solveLocalMathProblem("2(x + 1) > 2x + 5")
+        assertNotNull(falseIneq)
+        assertTrue(falseIneq!!.exactResultLatex.contains("Sin solución"))
+
+        val quadNeq = MathEngine.solveLocalMathProblem("x^2 != 4")
+        assertNotNull(quadNeq)
+        assertTrue(quadNeq!!.exactResultLatex.contains("\\neq"))
+
+        // 6. Negative/multi-digit superscripts, y = const expr, small decimals, vertical-line 2x2 system
+        val negSup = MathEngine.solveLocalMathProblem("2⁻¹ + 1", preferSymbolicForm = false)
+        assertNotNull(negSup)
+        assertEquals("1.5", negSup!!.decimalApproximation)
+
+        val negSupEq = MathEngine.solveLocalMathProblem("x⁻¹ = 0.5")
+        assertNotNull(negSupEq)
+        assertEquals("x = 2", negSupEq!!.exactResultLatex)
+
+        val yConstEq = MathEngine.solveLocalMathProblem("y = 3 + 5")
+        assertNotNull(yConstEq)
+        assertEquals("y = 8", yConstEq!!.exactResultLatex)
+
+        val smallDecLin = MathEngine.solveLocalMathProblem("0.0005x = 1")
+        assertNotNull(smallDecLin)
+        assertEquals("x = 2000", smallDecLin!!.exactResultLatex)
+
+        val vertSys = MathEngine.solveLocalMathProblem("x = 3; x + y = 5")
+        assertNotNull(vertSys)
+        assertEquals("x = 3,\\quad y = 2", vertSys!!.exactResultLatex)
+        assertTrue(vertSys.steps[3].explanation.contains("segunda ecuación"))
+
+        // 7. Symbolic edge cases: pi^2, trig non-notable offset, zero roots, canceling radicals, Ruffini scalar
+        val piSq = MathEngine.solveLocalMathProblem("pi^2", preferSymbolicForm = true)
+        assertNotNull(piSq)
+        assertEquals("9.8696", piSq!!.decimalApproximation)
+        assertTrue(!piSq.exactResultLatex.endsWith("\\pi"))
+
+        val nearNotableTrig = MathEngine.solveLocalMathProblem("sin(pi/6 + 0.005)", angleUnit = AngleUnit.RAD)
+        assertNotNull(nearNotableTrig)
+        assertTrue(nearNotableTrig!!.decimalApproximation != "0.5")
+
+        val sqrtZero = MathEngine.solveLocalMathProblem("sqrt(0)")
+        assertNotNull(sqrtZero)
+        assertEquals("0", sqrtZero!!.exactResultLatex)
+
+        val sqrtZeroFrac = MathEngine.solveLocalMathProblem("sqrt(0/16)")
+        assertNotNull(sqrtZeroFrac)
+        assertEquals("0", sqrtZeroFrac!!.exactResultLatex)
+
+        val cancelRad = MathEngine.solveLocalMathProblem("sqrt(12) - 2*sqrt(3)")
+        assertNotNull(cancelRad)
+        assertEquals("0", cancelRad!!.exactResultLatex)
+        assertTrue(cancelRad.steps[3].mathLatex.contains("(2 - 2)\\sqrt{3}"))
+
+        val ruffiniScaled = MathEngine.solveLocalMathProblem("factorizar 2x^3 - 2x")
+        assertNotNull(ruffiniScaled)
+        assertEquals("2x(x - 1)(x + 1)", ruffiniScaled!!.exactResultLatex)
+        assertTrue(ruffiniScaled.steps[1].mathLatex.startsWith("2x"))
     }
 }

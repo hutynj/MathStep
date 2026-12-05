@@ -21,6 +21,16 @@ object ArithmeticStepReducer {
         raw: String,
         preferSymbolicForm: Boolean = true,
         onlyPowers: Boolean = false
+    ): MathSolution? = try {
+        solveInternal(raw, preferSymbolicForm, onlyPowers)
+    } catch (_: ArithmeticException) {
+        null
+    }
+
+    private fun solveInternal(
+        raw: String,
+        preferSymbolicForm: Boolean,
+        onlyPowers: Boolean
     ): MathSolution? {
         val cleaned = raw.trim()
         if (cleaned.isEmpty()) return null
@@ -39,6 +49,8 @@ object ArithmeticStepReducer {
             solveOnlyPowersMode(initialExpr, originalLatex)?.let { return it }
         }
 
+        val samePowerGroup = detectSamePowerSumGrouping(initialExpr)
+
         var current = initialExpr
         val steps = mutableListOf<MathStep>()
 
@@ -51,6 +63,18 @@ object ArithmeticStepReducer {
                 mathLatex = originalLatex
             )
         )
+
+        if (samePowerGroup != null) {
+            steps.add(
+                MathStep(
+                    stepNumber = steps.size + 1,
+                    title = "Agrupar potencias idénticas manteniendo el exponente",
+                    ruleApplied = "Suma de potencias iguales: k · aⁿ",
+                    explanation = "Como se repiten ${samePowerGroup.count} potencias idénticas, podemos expresarlas en forma de potencia agrupada antes de calcular el número.",
+                    mathLatex = "$originalLatex = ${samePowerGroup.displayLatex}"
+                )
+            )
+        }
 
         var safety = 0
         var lastPowerBaseLatex: String? = null
@@ -105,9 +129,16 @@ object ArithmeticStepReducer {
             finalVal,
             forceSinglePrimeExp = onlyPowers
         )
+        val hasAnyPower = containsPowerNode(initialExpr)
+        val effectivePowerForm = when {
+            samePowerGroup != null -> samePowerGroup.displayLatex
+            valPowForm != null -> valPowForm
+            hasAnyPower -> originalLatex
+            else -> null
+        }
 
         if (onlyPowers) {
-            val onlyPowStr = valPowForm ?: finalVal.toLatex()
+            val onlyPowStr = effectivePowerForm ?: finalVal.toLatex()
             val onlySteps = mutableListOf(
                 MathStep(
                     stepNumber = 1,
@@ -118,9 +149,9 @@ object ArithmeticStepReducer {
                 ),
                 MathStep(
                     stepNumber = 2,
-                    title = "Descomponer el resultado en potencias primas",
+                    title = "Conservar o descomponer el resultado en potencias",
                     ruleApplied = "Teorema fundamental de la aritmética",
-                    explanation = "Factorizamos el valor resultante en producto de potencias sin dejar un número entero expandido.",
+                    explanation = "Mantenemos el resultado en notación de potencias sin dejar un número entero expandido.",
                     mathLatex = "$originalLatex = $onlyPowStr"
                 )
             )
@@ -183,29 +214,29 @@ object ArithmeticStepReducer {
             )
         }
 
-        if (valPowForm != null) {
+        if (effectivePowerForm != null && samePowerGroup == null) {
             steps.add(
                 MathStep(
                     stepNumber = steps.size + 1,
-                    title = "Expresar la equivalencia en potencias",
-                    ruleApplied = "Descomposición en factores primos con exponentes",
-                    explanation = "También podemos expresar el resultado exacto ${finalVal.toPlain()} en notación de potencias.",
-                    mathLatex = "${finalVal.toLatex()} = $valPowForm"
+                    title = "Conservar la equivalencia en potencias",
+                    ruleApplied = "Expresión con potencias y descomposición factorial",
+                    explanation = "Mantenemos también la expresión en forma de potencia junto al resultado numérico ${finalVal.toPlain()}.",
+                    mathLatex = "${finalVal.toLatex()} = $effectivePowerForm"
                 )
             )
         }
 
         return MathSolution(
             id = "arith-${System.currentTimeMillis()}",
-            title = "Resolución aritmética paso a paso",
-            topic = "Aritmética y Jerarquía de Operaciones",
+            title = if (hasAnyPower) "Resolución con potencias paso a paso" else "Resolución aritmética paso a paso",
+            topic = if (hasAnyPower) "Aritmética y Potencias" else "Aritmética y Jerarquía de Operaciones",
             problemLatex = originalLatex,
             steps = steps,
             exactResultLatex = finalVal.toLatex(),
             decimalApproximation = MathEngine.formatDecimal(finalVal.toDouble()),
-            representedValue = valPowForm,
+            representedValue = effectivePowerForm,
             fullNumberLatex = finalVal.toLatex(),
-            powerFormLatex = valPowForm,
+            powerFormLatex = effectivePowerForm,
             isOnlyPowersResult = false
         )
     }
@@ -224,7 +255,7 @@ object ArithmeticStepReducer {
         is Expr.Pow -> {
             val b = evalExprExact(expr.base) ?: return null
             val e = evalExprExact(expr.exp) ?: return null
-            if (e.den != 1L || abs(e.num) > 12L) return null
+            if (e.den != 1L || abs(e.num) > 12L || (b.num == 0L && e.num < 0L)) return null
             b.pow(e.num.toInt())
         }
         is Expr.Bin -> {
@@ -249,15 +280,133 @@ object ArithmeticStepReducer {
         is Expr.Num -> false
     }
 
+    private data class SamePowerGrouping(
+        val count: Int,
+        val baseLatex: String,
+        val expInt: Int,
+        val groupedLatex: String,
+        val combinedPowerLatex: String?,
+        val displayLatex: String
+    )
+
+    private fun detectSamePowerSumGrouping(expr: Expr): SamePowerGrouping? {
+        val terms = mutableListOf<Expr>()
+        fun collectAdd(e: Expr): Boolean = when (e) {
+            is Expr.Paren -> collectAdd(e.inner)
+            is Expr.Bin -> if (e.op == '+') collectAdd(e.left) && collectAdd(e.right) else false
+            is Expr.Pow -> {
+                terms.add(e)
+                true
+            }
+            else -> false
+        }
+        if (!collectAdd(expr) || terms.size < 2) return null
+
+        val firstPow = terms.first() as? Expr.Pow ?: return null
+        val firstBaseVal = evalExprExact(firstPow.base) ?: return null
+        val firstExpVal = evalExprExact(firstPow.exp) ?: return null
+        if (firstExpVal.den != 1L || firstExpVal.num !in 1L..12L) return null
+        val expInt = firstExpVal.num.toInt()
+        val rawBaseLatex = toLatex(firstPow.base)
+        val baseLatex = if (firstBaseVal.den == 1L && firstBaseVal.num >= 0L) {
+            firstBaseVal.num.toString()
+        } else {
+            "($rawBaseLatex)"
+        }
+
+        for (t in terms.drop(1)) {
+            val p = t as? Expr.Pow ?: return null
+            val bVal = evalExprExact(p.base) ?: return null
+            val eVal = evalExprExact(p.exp) ?: return null
+            if (bVal != firstBaseVal || eVal != firstExpVal) return null
+        }
+
+        val count = terms.size
+        val groupedLatex = "$count \\times $baseLatex^{$expInt}"
+        var combinedPowerLatex: String? = null
+        if (firstBaseVal.den == 1L && firstBaseVal.num > 1L) {
+            var rem = count.toLong()
+            var extraPow = 0
+            while (rem > 1L && rem % firstBaseVal.num == 0L) {
+                rem /= firstBaseVal.num
+                extraPow++
+            }
+            if (rem == 1L && extraPow >= 1) {
+                combinedPowerLatex = "$baseLatex^{${expInt + extraPow}}"
+            }
+        }
+        val displayLatex = if (combinedPowerLatex != null) {
+            "$groupedLatex = $combinedPowerLatex"
+        } else {
+            groupedLatex
+        }
+        return SamePowerGrouping(
+            count = count,
+            baseLatex = baseLatex,
+            expInt = expInt,
+            groupedLatex = groupedLatex,
+            combinedPowerLatex = combinedPowerLatex,
+            displayLatex = displayLatex
+        )
+    }
+
     private fun solveOnlyPowersMode(initialExpr: Expr, originalLatex: String): MathSolution? {
         if (!containsPowerNode(initialExpr)) return null
 
+        var unwrapped = initialExpr
+        while (unwrapped is Expr.Paren) unwrapped = unwrapped.inner
+
+        // Case 0: Sum of identical powers like 2^2 + 2^2 -> 2 * 2^2 = 2^3
+        detectSamePowerSumGrouping(unwrapped)?.let { group ->
+            val steps = mutableListOf(
+                MathStep(
+                    stepNumber = 1,
+                    title = "Identificar las potencias repetidas en la suma",
+                    ruleApplied = "Modo solo potencias: suma de potencias iguales",
+                    explanation = "Contamos cuántas veces se repite exactamente la misma potencia ${group.baseLatex}^{${group.expInt}}.",
+                    mathLatex = originalLatex
+                ),
+                MathStep(
+                    stepNumber = 2,
+                    title = "Expresar la suma repetida como multiplicación por la potencia",
+                    ruleApplied = "aⁿ + aⁿ + … (k veces) = k · aⁿ",
+                    explanation = "Agrupamos los ${group.count} sumandos iguales manteniendo la potencia sin desarrollar.",
+                    mathLatex = "$originalLatex = ${group.groupedLatex}"
+                )
+            )
+            if (group.combinedPowerLatex != null) {
+                steps.add(
+                    MathStep(
+                        stepNumber = 3,
+                        title = "Unificar potencias de igual base",
+                        ruleApplied = "Producto de potencias de igual base: aᵐ · aⁿ = aᵐ⁺ⁿ",
+                        explanation = "Sumamos los exponentes de la base ${group.baseLatex} para dejar la expresión compacta en potencia.",
+                        mathLatex = "${group.groupedLatex} = ${group.combinedPowerLatex}"
+                    )
+                )
+            }
+            return MathSolution(
+                id = "powonly-same-${System.currentTimeMillis()}",
+                title = "Resolución en modo solo potencias",
+                topic = "Aritmética y Potencias",
+                problemLatex = originalLatex,
+                steps = steps,
+                exactResultLatex = group.displayLatex,
+                decimalApproximation = null,
+                representedValue = null,
+                fullNumberLatex = null,
+                powerFormLatex = group.displayLatex,
+                isOnlyPowersResult = true
+            )
+        }
+
         // Case A: Top-level power like (3 + 4)^2 -> reduce base to 7, stop at 7^{2} without expanding to 49
-        if (initialExpr is Expr.Pow) {
-            val expVal = evalExprExact(initialExpr.exp) ?: return null
+        val unwrappedPow = unwrapped as? Expr.Pow
+        if (unwrappedPow != null) {
+            val expVal = evalExprExact(unwrappedPow.exp) ?: return null
             if (expVal.den != 1L || abs(expVal.num) > 12L) return null
             val expInt = expVal.num.toInt()
-            var baseExpr = initialExpr.base
+            var baseExpr = unwrappedPow.base
             val steps = mutableListOf(
                 MathStep(
                     stepNumber = 1,
@@ -274,7 +423,7 @@ object ArithmeticStepReducer {
                     baseExpr = baseExpr.inner
                     break
                 }
-                val before = toLatex(Expr.Pow(baseExpr, initialExpr.exp))
+                val before = toLatex(Expr.Pow(baseExpr, unwrappedPow.exp))
                 val red = reduceOneStep(baseExpr) ?: return null
                 baseExpr = red.nextExpr
                 steps.add(
@@ -287,7 +436,7 @@ object ArithmeticStepReducer {
                         simplificationNote = red.simplificationNote
                     )
                 )
-                val after = toLatex(Expr.Pow(baseExpr, initialExpr.exp))
+                val after = toLatex(Expr.Pow(baseExpr, unwrappedPow.exp))
                 if (before != after && red.showSubstitutionStep) {
                     steps.add(
                         MathStep(
@@ -428,6 +577,32 @@ object ArithmeticStepReducer {
                     )
                 }
 
+                if (commonPrimes.isEmpty() && finalPowLatex.endsWith("^{1}")) {
+                    val preservedLatex = "$lPowExpanded $opLatex $rPowExpanded"
+                    steps.add(
+                        MathStep(
+                            stepNumber = steps.size + 1,
+                            title = "Conservar la suma o resta en potencias",
+                            ruleApplied = "Sin factor común entre potencias",
+                            explanation = "Como las bases primas no comparten factores comunes ni forman una potencia exacta mayor, conservamos las potencias sin expandir.",
+                            mathLatex = "$originalLatex = $preservedLatex"
+                        )
+                    )
+                    return MathSolution(
+                        id = "powonly-bin-keep-${System.currentTimeMillis()}",
+                        title = "Resolución en modo solo potencias",
+                        topic = "Aritmética y Potencias",
+                        problemLatex = originalLatex,
+                        steps = steps,
+                        exactResultLatex = preservedLatex,
+                        decimalApproximation = null,
+                        representedValue = null,
+                        fullNumberLatex = null,
+                        powerFormLatex = preservedLatex,
+                        isOnlyPowersResult = true
+                    )
+                }
+
                 steps.add(
                     MathStep(
                         stepNumber = steps.size + 1,
@@ -455,6 +630,7 @@ object ArithmeticStepReducer {
         }
 
         // General fallback for any other expression with powers in onlyPowers mode
+        val fallbackPow = if (finalPowLatex.endsWith("^{1}")) originalLatex else finalPowLatex
         val steps = listOf(
             MathStep(
                 stepNumber = 1,
@@ -465,10 +641,10 @@ object ArithmeticStepReducer {
             ),
             MathStep(
                 stepNumber = 2,
-                title = "Expresar el resultado mediante potencias primas",
+                title = "Conservar o expresar el resultado en potencias",
                 ruleApplied = "Factorización en potencias",
-                explanation = "Agrupamos los factores primos con sus exponentes sin mostrar el número entero desarrollado.",
-                mathLatex = "$originalLatex = $finalPowLatex"
+                explanation = "Mantenemos las potencias y sus factores primos sin mostrar el número entero desarrollado.",
+                mathLatex = "$originalLatex = $fallbackPow"
             )
         )
         return MathSolution(
@@ -477,11 +653,11 @@ object ArithmeticStepReducer {
             topic = "Aritmética y Potencias",
             problemLatex = originalLatex,
             steps = steps,
-            exactResultLatex = finalPowLatex,
+            exactResultLatex = fallbackPow,
             decimalApproximation = null,
             representedValue = null,
             fullNumberLatex = null,
-            powerFormLatex = finalPowLatex,
+            powerFormLatex = fallbackPow,
             isOnlyPowersResult = true
         )
     }
@@ -586,7 +762,7 @@ object ArithmeticStepReducer {
                 val b = unwrapPowOperand(expr.base)
                 val e = unwrapPowOperand(expr.exp)
                 if (b != null && e != null) {
-                    if (e.den != 1L || abs(e.num) > 12L) return null
+                    if (e.den != 1L || abs(e.num) > 12L || (b.num == 0L && e.num < 0L)) return null
                     val expInt = e.num.toInt()
                     val res = b.pow(expInt)
                     val baseDisplay = if (b.den == 1L && b.num >= 0) b.num.toString() else "(${b.toLatex()})"

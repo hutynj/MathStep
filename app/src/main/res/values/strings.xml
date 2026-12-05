@@ -6,9 +6,9 @@
     <string name="nav_history">Historial</string>
     <string name="hero_title">Resolución matemática y científica paso a paso</string>
     <string name="hero_subtitle">Introduce ecuaciones o sube una foto del ejercicio. Obtén cada regla explicada, fracciones irreducibles y gráficas interactivas.</string>
-    <string name="quick_examples_title">Ejemplos rápidos</string>
     <string name="mode_write">Escribir ecuación</string>
     <string name="mode_image">Subir imagen</string>
+    <string name="settings_label">Ajustes</string>
     <string name="toggle_light_mode">Modo claro</string>
     <string name="toggle_dark_mode">Modo oscuro</string>
     <string name="solve_cta">Resolver paso a paso</string>

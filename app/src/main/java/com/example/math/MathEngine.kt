@@ -1,12 +1,12 @@
 package com.example.math
 
+import com.example.model.AngleUnit
 import com.example.model.GraphFunction
 import com.example.model.GraphPoint
 import com.example.model.GraphSpec
 import com.example.model.MathSolution
 import com.example.model.MathStep
 import com.example.model.PointKind
-import com.example.model.QuickExample
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -15,49 +15,6 @@ import kotlin.math.sqrt
 
 object MathEngine {
 
-    val QUICK_EXAMPLES = listOf(
-        QuickExample(
-            id = "fractions",
-            label = "Suma de fracciones",
-            expression = "3/4 + 5/6 - 1/12"
-        ),
-        QuickExample(
-            id = "quadratic",
-            label = "Ecuación cuadrática",
-            expression = "2x^2 - 5x + 2 = 0"
-        ),
-        QuickExample(
-            id = "system",
-            label = "Sistema de ecuaciones",
-            expression = "2x + y = 8; x - y = 1"
-        ),
-        QuickExample(
-            id = "linear_paren",
-            label = "Ecuación con paréntesis",
-            expression = "2(x - 3) + 4 = 10"
-        ),
-        QuickExample(
-            id = "inequality",
-            label = "Desigualdad lineal",
-            expression = "-2x + 6 <= 14"
-        ),
-        QuickExample(
-            id = "derivative",
-            label = "Derivada polinómica",
-            expression = "derivada de 3x^3 - 4x^2 + 5x - 2"
-        ),
-        QuickExample(
-            id = "powers",
-            label = "Potencias (7²)",
-            expression = "7^5 / 7^3"
-        ),
-        QuickExample(
-            id = "radicals",
-            label = "Raíz exacta",
-            expression = "sqrt(50)"
-        )
-    )
-
     data class Fraction(val rawNum: Long, val rawDen: Long = 1L) {
         val num: Long
         val den: Long
@@ -65,8 +22,9 @@ object MathEngine {
 
         init {
             require(rawDen != 0L) { "Denominador cero" }
+            require(rawNum != Long.MIN_VALUE && rawDen != Long.MIN_VALUE) { "Desbordamiento numérico en fracción" }
             val sign = if (rawDen < 0L) -1L else 1L
-            val nSigned = rawNum * sign
+            val nSigned = Math.multiplyExact(rawNum, sign)
             val dAbs = abs(rawDen)
             val g = gcd(abs(nSigned), dAbs)
             gcdUsed = if (nSigned == 0L) dAbs else g
@@ -74,21 +32,44 @@ object MathEngine {
             den = if (nSigned == 0L) 1L else dAbs / g
         }
 
-        operator fun plus(other: Fraction): Fraction =
-            Fraction(num * other.den + other.num * den, den * other.den)
+        operator fun plus(other: Fraction): Fraction {
+            val g = gcd(den, other.den)
+            val leftScale = other.den / g
+            val rightScale = den / g
+            val n = Math.addExact(Math.multiplyExact(num, leftScale), Math.multiplyExact(other.num, rightScale))
+            val d = Math.multiplyExact(den / g, other.den)
+            return Fraction(n, d)
+        }
 
-        operator fun minus(other: Fraction): Fraction =
-            Fraction(num * other.den - other.num * den, den * other.den)
+        operator fun minus(other: Fraction): Fraction {
+            val g = gcd(den, other.den)
+            val leftScale = other.den / g
+            val rightScale = den / g
+            val n = Math.subtractExact(Math.multiplyExact(num, leftScale), Math.multiplyExact(other.num, rightScale))
+            val d = Math.multiplyExact(den / g, other.den)
+            return Fraction(n, d)
+        }
 
-        operator fun times(other: Fraction): Fraction =
-            Fraction(num * other.num, den * other.den)
+        operator fun times(other: Fraction): Fraction {
+            val g1 = gcd(abs(num), other.den)
+            val g2 = gcd(abs(other.num), den)
+            return Fraction(
+                Math.multiplyExact(num / g1, other.num / g2),
+                Math.multiplyExact(den / g2, other.den / g1)
+            )
+        }
 
         operator fun div(other: Fraction): Fraction {
             require(other.num != 0L) { "División por cero" }
-            return Fraction(num * other.den, den * other.num)
+            val g1 = gcd(abs(num), abs(other.num))
+            val g2 = gcd(den, other.den)
+            return Fraction(
+                Math.multiplyExact(num / g1, other.den / g2),
+                Math.multiplyExact(den / g2, other.num / g1)
+            )
         }
 
-        operator fun unaryMinus(): Fraction = Fraction(-num, den)
+        operator fun unaryMinus(): Fraction = Fraction(Math.negateExact(num), den)
 
         fun pow(exp: Int): Fraction {
             if (exp == 0) return Fraction(1, 1)
@@ -109,6 +90,7 @@ object MathEngine {
     }
 
     fun gcd(a: Long, b: Long): Long {
+        if (a == Long.MIN_VALUE || b == Long.MIN_VALUE) return 1L
         var x = abs(a)
         var y = abs(b)
         while (y != 0L) {
@@ -120,10 +102,11 @@ object MathEngine {
     }
 
     fun lcm(a: Long, b: Long): Long {
+        if (a == Long.MIN_VALUE || b == Long.MIN_VALUE) throw ArithmeticException("MCM overflow")
         val ax = abs(a)
         val by = abs(b)
         if (ax == 0L || by == 0L) return 0L
-        return (ax / gcd(ax, by)) * by
+        return Math.multiplyExact(ax / gcd(ax, by), by)
     }
 
     fun formatDecimal(value: Double): String {
@@ -135,74 +118,684 @@ object MathEngine {
         return rounded.toString()
     }
 
-    fun formatRawPreviewLatex(raw: String): String {
-        val cleaned = raw.trim()
-        if (cleaned.isEmpty()) return ""
-        return cleaned
-            .replace(Regex("(\\d+)\\s*/\\s*(\\d+)"), "\\\\frac{$1}{$2}")
-            .replace("*", " \\cdot ")
-            .replace("sqrt(", "\\sqrt{")
-            .let { str ->
-                var s = str
-                val open = Regex("\\\\sqrt\\{").findAll(s).count()
-                if (open > 0) {
-                    s = s.replace(Regex("\\\\sqrt\\{([^)]+)\\)"), "\\\\sqrt{$1}")
+    private val REGEX_PREVIEW_FRAC = Regex("""(?<!\{)(\b\d+)\s*/\s*(\d+)(?!\})""")
+    private val REGEX_NEG_SUPERSCRIPT = Regex("""⁻([⁰¹²³⁴⁵⁶⁷⁸⁹]+)""")
+    private val REGEX_POS_SUPERSCRIPT = Regex("""([⁰¹²³⁴⁵⁶⁷⁸⁹]+)""")
+    private val REGEX_PREVIEW_SQRT_VAR = Regex("""√\s*([a-zA-Z0-9_.]+)""")
+    private val REGEX_PREVIEW_CBRT_VAR = Regex("""∛\s*([a-zA-Z0-9_.]+)""")
+    private val REGEX_PREVIEW_EMPTY_SQRT = Regex("""√(?!\s*[\{\[])""")
+    private val REGEX_PREVIEW_EMPTY_CBRT = Regex("""∛(?!\s*[\{\[])""")
+    private val REGEX_PREVIEW_EMPTY_POW = Regex("""\^\{\s*\}""")
+    private val REGEX_PREVIEW_ABS = Regex("""(?<!\\left)(?<!\\right)\|([^|]+)\|""")
+
+    private val REGEX_PREP_PREFIX = Regex(
+        """^(?:por\s+favor\s+)?(?:corrige|corregir|verifica|verificar|comprueba|comprobar|resuelve|resolver|calcula|calcular|ecuaci[oó]n|ejercicio)\s*[:\-]?\s+""",
+        RegexOption.IGNORE_CASE
+    )
+    private val REGEX_PREP_SQRT_PAREN = Regex("""√\s*\(""")
+    private val REGEX_PREP_CBRT_PAREN = Regex("""∛\s*\(""")
+    private val REGEX_PREP_ABS = Regex("""\|([^|]+)\|""")
+    private val REGEX_PREP_FACT_DE = Regex("""\bfactorial\s+de\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_PREP_RAIZ_CUAD_DE = Regex("""\bra[ií]z\s+cuadrada\s+de\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_PREP_RAIZ_CUB_DE = Regex("""\bra[ií]z\s+c[uú]bica\s+de\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_PREP_RAIZ_DE = Regex("""\bra[ií]z\s+de\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_PREP_ARCSEN_DE = Regex("""\barc(?:o)?sen(?:o)?\s+de\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_PREP_ARCCOS_DE = Regex("""\barc(?:o)?cos(?:eno)?\s+de\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_PREP_ARCTAN_DE = Regex("""\barc(?:o)?tan(?:gente)?\s+de\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_PREP_SEN_DE = Regex("""\b(?:seno|sen)\s+de\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_PREP_COS_DE = Regex("""\bcoseno\s+de\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_PREP_TAN_DE = Regex("""\btangente\s+de\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_PREP_LN_DE = Regex("""\blogaritmo\s+natural\s+de\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_PREP_LOG_DE = Regex("""\blogaritmo\s+de\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_PREP_INV_DE = Regex("""\binverso\s+de\s+([+-]?\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
+    private val REGEX_SPACED_MULT_X = Regex("""(\d+(?:\.\d+)?)\s+[xX]\s+(\d+(?:\.\d+)?)""")
+    private val REGEX_DECIMAL_COMMA = Regex("""(\d),(\d)""")
+    private val REGEX_OP_PLUS_MINUS = Regex("""\+\s*-""")
+    private val REGEX_OP_MINUS_PLUS = Regex("""-\s*\+""")
+    private val REGEX_OP_PLUS_PLUS = Regex("""\+\s*\+""")
+    private val REGEX_OP_MINUS_MINUS = Regex("""-\s*-""")
+
+    private val REGEX_SYS_SPLIT = Regex("[;\\n,]+")
+    private val REGEX_FN_HEADER_CHECK = Regex("""^(?:y|[fghp]\s*\(\s*[a-zA-Z]\s*\))\s*=""", RegexOption.IGNORE_CASE)
+    private val REGEX_PLAIN_NUMBER = Regex("""^[+-]?\d+(?:\.\d+)?$""")
+    private val REGEX_PERCENT_OF = Regex("""^([+-]?\d+(?:\.\d+)?)\s*%\s*(?:de|of)\s*([+-]?\d+(?:\.\d+)?)$""", RegexOption.IGNORE_CASE)
+    private val REGEX_DERIV_PREFIX = Regex("""^(?:derivada\s+de|derivar|d/dx)\s*""", RegexOption.IGNORE_CASE)
+    private val REGEX_WS = Regex("\\s+")
+    private val REGEX_POLY_ALLOWED = Regex("""^[+\-0-9.xX^*]+$""")
+    private val REGEX_POLY_TERM = Regex("""([+-])([^+-]+)""")
+    private val REGEX_FN_CALL_EVAL = Regex(
+        """^([fghp])\s*\(\s*([a-zA-Z])\s*\)\s*=\s*(.+?)\s*[;,]\s*\1\s*\(\s*([^)]+)\s*\)$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val REGEX_FN_EVAL_WORD = Regex(
+        """^(?:evaluar\s+)?(.+?)\s+(?:en|para|cuando|si)\s+([a-zA-Z])\s*=\s*(.+)$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val REGEX_FN_ANALYSIS_HEADER = Regex("""^(y|[fghp]\s*\(\s*([a-zA-Z])\s*\))\s*=\s*(.+)$""", RegexOption.IGNORE_CASE)
+    private val REGEX_FN_ANALYSIS_STRIP = Regex("""^(y|[fghp]\s*\(\s*x\s*\))\s*=\s*""", RegexOption.IGNORE_CASE)
+    private val REGEX_FRAC_ARITH_WHOLE = Regex("""^\s*([+-]?\s*\d+(?:\s*/\s*\d+)?)(\s*[+-]\s*\d+(?:\s*/\s*\d+)?)*\s*$""")
+    private val REGEX_FRAC_ARITH_TERM = Regex("""([+-]?)\s*(\d+)(?:\s*/\s*(\d+))?""")
+    private val REGEX_POLY_QUAD_TERM = Regex("""^(?:\d+(?:\.\d+)?\*)?x(?:\^2)?$""")
+    private val REGEX_LITERAL_DEC = Regex("""^([+-]?\d+)\.(\d{1,8})$""")
+
+    private fun superscriptsToAscii(text: String): String = buildString(text.length) {
+        for (ch in text) {
+            append(
+                when (ch) {
+                    '⁰' -> '0'; '¹' -> '1'; '²' -> '2'; '³' -> '3'; '⁴' -> '4'
+                    '⁵' -> '5'; '⁶' -> '6'; '⁷' -> '7'; '⁸' -> '8'; '⁹' -> '9'
+                    else -> ch
                 }
-                s
-            }
+            )
+        }
+    }
+
+    fun formatRawPreviewLatex(raw: String): String {
+        val cleaned = normalizeSpanishMathPhrasing(raw.trim())
+        if (cleaned.isEmpty()) return ""
+        var s = cleaned
+            .replace(REGEX_PREVIEW_FRAC, "\\\\frac{$1}{$2}")
+            .replace("×", " \\cdot ")
+            .replace("*", " \\cdot ")
+            .replace("÷", " \\div ")
+            .replace("−", "-")
+            .replace(REGEX_NEG_SUPERSCRIPT) { m -> "^{-${superscriptsToAscii(m.groupValues[1])}}" }
+            .replace(REGEX_POS_SUPERSCRIPT) { m -> "^{${superscriptsToAscii(m.groupValues[1])}}" }
+            .replace("π", "\\pi ")
+            .replace("log2(", "\\log_{2}(")
+
+        s = replaceFuncCallWithLatexBraces(s, "∛", "\\sqrt[3]")
+        s = replaceFuncCallWithLatexBraces(s, "√", "\\sqrt")
+        s = replaceFuncCallWithLatexBraces(s, "cbrt", "\\sqrt[3]")
+        s = replaceFuncCallWithLatexBraces(s, "sqrt", "\\sqrt")
+        s = s.replace(REGEX_PREVIEW_SQRT_VAR, "\\\\sqrt{$1}")
+        s = s.replace(REGEX_PREVIEW_CBRT_VAR, "\\\\sqrt[3]{$1}")
+        s = s.replace(REGEX_PREVIEW_EMPTY_SQRT, "\\\\sqrt{\\\\square}")
+        s = s.replace(REGEX_PREVIEW_EMPTY_CBRT, "\\\\sqrt[3]{\\\\square}")
+        s = s.replace(REGEX_PREVIEW_EMPTY_POW, "^{\\\\square}")
+        s = formatCaretExponentsForPreview(s)
+        s = s.replace("||", "\uE001")
+        s = s.replace(REGEX_PREVIEW_ABS, "\\\\left|$1\\\\right|")
+        s = s.replace("\uE001", "\\left|\\square\\right|")
+
+        return s
+            .replace("≤", "\\le ")
+            .replace("≥", "\\ge ")
+            .replace("≠", "\\neq ")
             .replace("<=", "\\le ")
             .replace(">=", "\\ge ")
             .replace("!=", "\\neq ")
             .replace(";", "\\\\")
     }
 
-    fun solveLocalMathProblem(
-        rawInput: String,
-        preferSymbolicForm: Boolean = true,
-        onlyPowers: Boolean = false
-    ): MathSolution? {
-        val input = rawInput.trim()
+    private fun formatCaretExponentsForPreview(input: String): String {
+        if (!input.contains('^')) return input
+        val sb = StringBuilder(input.length + 12)
+        var i = 0
+        while (i < input.length) {
+            if (input[i] == '^') {
+                var j = i + 1
+                while (j < input.length && input[j].isWhitespace()) j++
+                when {
+                    j >= input.length -> {
+                        sb.append("^{\\square}")
+                        i = input.length
+                    }
+                    input[j] == '{' -> {
+                        sb.append('^')
+                        i = j
+                    }
+                    input[j] == '(' -> {
+                        var depth = 1
+                        var k = j + 1
+                        while (k < input.length && depth > 0) {
+                            if (input[k] == '(') depth++ else if (input[k] == ')') depth--
+                            k++
+                        }
+                        val inner = (if (depth == 0) input.substring(j + 1, k - 1) else input.substring(j + 1)).trim()
+                        sb.append("^{").append(inner.ifEmpty { "\\square" }).append('}')
+                        i = if (depth == 0) k else input.length
+                    }
+                    input[j].isDigit() || input[j] == '-' || input[j] == '+' -> {
+                        val start = j
+                        var k = j
+                        if (input[k] == '-' || input[k] == '+') k++
+                        val numStart = k
+                        while (k < input.length && (input[k].isDigit() || input[k] == '.')) k++
+                        if (k > numStart) {
+                            sb.append("^{").append(input.substring(start, k)).append('}')
+                            i = k
+                        } else {
+                            sb.append("^{\\square}")
+                            i = j
+                        }
+                    }
+                    input[j].isLetter() -> {
+                        sb.append("^{").append(input[j]).append('}')
+                        i = j + 1
+                    }
+                    else -> {
+                        sb.append("^{\\square}")
+                        i = j
+                    }
+                }
+            } else {
+                sb.append(input[i])
+                i++
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun replaceFuncCallWithLatexBraces(
+        input: String,
+        funcName: String,
+        latexPrefix: String
+    ): String {
+        val needle = "$funcName("
+        if (!input.contains(needle, ignoreCase = true)) return input
+        val out = StringBuilder(input.length)
+        var i = 0
+        while (i < input.length) {
+            if (input.startsWith(needle, startIndex = i, ignoreCase = true) &&
+                (i == 0 || !input[i - 1].isLetterOrDigit())
+            ) {
+                var j = i + needle.length
+                var depth = 1
+                while (j < input.length && depth > 0) {
+                    if (input[j] == '(') depth++
+                    else if (input[j] == ')') depth--
+                    if (depth > 0) j++
+                }
+                val rawInner = if (depth == 0) {
+                    input.substring(i + needle.length, j)
+                } else {
+                    input.substring(i + needle.length)
+                }
+                val inner = replaceFuncCallWithLatexBraces(rawInner, funcName, latexPrefix)
+                out.append(latexPrefix).append('{').append(inner.ifBlank { "\\square" }).append('}')
+                i = if (depth == 0) j + 1 else input.length
+                continue
+            }
+            out.append(input[i])
+            i++
+        }
+        return out.toString()
+    }
+
+    fun convertLatexRootsToInline(raw: String): String {
+        if (!raw.contains("\\sqrt")) return raw
+        val out = StringBuilder(raw.length)
+        var i = 0
+        while (i < raw.length) {
+            if (raw.startsWith("\\sqrt", startIndex = i)) {
+                var p = i + 5
+                while (p < raw.length && raw[p].isWhitespace()) p++
+                var rootIndex: String? = null
+                if (p < raw.length && raw[p] == '[') {
+                    val closeIdx = raw.indexOf(']', p + 1)
+                    if (closeIdx > p) {
+                        rootIndex = raw.substring(p + 1, closeIdx).trim()
+                        p = closeIdx + 1
+                        while (p < raw.length && raw[p].isWhitespace()) p++
+                    }
+                }
+                val argGroup = extractBraceGroup(raw, p)
+                if (argGroup != null) {
+                    val inner = convertLatexRootsToInline(argGroup.first.trim())
+                        .replace("\\square", "")
+                        .trim()
+                    when (rootIndex) {
+                        "3" -> out.append("∛($inner)")
+                        null, "2" -> out.append("√($inner)")
+                        else -> out.append("($inner)^(1/$rootIndex)")
+                    }
+                    i = argGroup.second
+                    continue
+                }
+            }
+            out.append(raw[i])
+            i++
+        }
+        return out.toString()
+    }
+
+    private val SPANISH_NUMBER_WORDS = mapOf(
+        "cero" to "0",
+        "uno" to "1",
+        "dos" to "2",
+        "tres" to "3",
+        "cuatro" to "4",
+        "cinco" to "5",
+        "seis" to "6",
+        "siete" to "7",
+        "ocho" to "8",
+        "nueve" to "9",
+        "diez" to "10",
+        "once" to "11",
+        "doce" to "12",
+        "trece" to "13",
+        "catorce" to "14",
+        "quince" to "15",
+        "dieciseis" to "16",
+        "dieciséis" to "16",
+        "diecisiete" to "17",
+        "dieciocho" to "18",
+        "diecinueve" to "19",
+        "veinte" to "20",
+        "veintiuno" to "21",
+        "veintidos" to "22",
+        "veintidós" to "22",
+        "veintitres" to "23",
+        "veintitrés" to "23",
+        "veinticuatro" to "24",
+        "veinticinco" to "25",
+        "veintiseis" to "26",
+        "veintiséis" to "26",
+        "veintisiete" to "27",
+        "veintiocho" to "28",
+        "veintinueve" to "29",
+        "treinta" to "30",
+        "cuarenta" to "40",
+        "cincuenta" to "50",
+        "sesenta" to "60",
+        "setenta" to "70",
+        "ochenta" to "80",
+        "noventa" to "90",
+        "cien" to "100"
+    )
+
+    private val SPANISH_TENS_MAP = mapOf(
+        "treinta" to 30, "cuarenta" to 40, "cincuenta" to 50,
+        "sesenta" to 60, "setenta" to 70, "ochenta" to 80, "noventa" to 90
+    )
+    private val SPANISH_UNITS_MAP = mapOf(
+        "uno" to 1, "dos" to 2, "tres" to 3, "cuatro" to 4, "cinco" to 5,
+        "seis" to 6, "siete" to 7, "ocho" to 8, "nueve" to 9
+    )
+
+    private val REGEX_SPANISH_MATH_CUE = Regex(
+        """\b(?:elevado|cuadrado|cubo|m[aá]s|menos|multiplicado|dividido|entre|igual\s+a|ra[ií]z|seno?|coseno|tangente|logaritmo|factorial|inverso)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val REGEX_COMPOUND_TENS = Regex(
+        """\b(treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa)\s+y\s+(uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val REGEX_SPANISH_WORD = Regex("""\b[a-záéíóú]+\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_IGUAL_A = Regex("""\bigual\s+a\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_POR_CIENTO = Regex("""(\d+(?:\.\d+)?)\s+por\s+ciento\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_AL_CUADRADO = Regex("""(\)|[a-zA-Z0-9_.]+)\s+al\s+cuadrado\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_AL_CUBO = Regex("""(\)|[a-zA-Z0-9_.]+)\s+al\s+cubo\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_ELEVADO_PAREN = Regex("""\s*\belevado\s+a(?:\s+la)?\s+\(([^()]+)\)""", RegexOption.IGNORE_CASE)
+    private val REGEX_ELEVADO_NEG = Regex("""\s*\belevado\s+a(?:\s+la)?\s+(?:-\s*|menos\s+)(\d+(?:\.\d+)?|[a-zA-Z])\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_ELEVADO_VAL = Regex("""\s*\belevado\s+a(?:\s+la)?\s+(\d+(?:\.\d+)?|[a-zA-Z])\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_A_LA_PAREN = Regex("""(?<![a-zA-Z])(\d+(?:\.\d+)?|\)|[a-zA-Z])\s+a\s+la\s+\(([^()]+)\)""", RegexOption.IGNORE_CASE)
+    private val REGEX_A_LA_NEG = Regex("""(?<![a-zA-Z])(\d+(?:\.\d+)?|\)|[a-zA-Z])\s+a\s+la\s+(?:-\s*|menos\s+)(\d+(?:\.\d+)?|[a-zA-Z])\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_A_LA_VAL = Regex("""(?<![a-zA-Z])(\d+(?:\.\d+)?|\)|[a-zA-Z])\s+a\s+la\s+(\d+(?:\.\d+)?|[a-zA-Z])\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_MAS = Regex("""\bm[aá]s\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_MENOS = Regex("""\bmenos\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_MULT_POR = Regex("""\bmultiplicado\s+por\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_DIV_ENTRE = Regex("""\bdividido\s+(?:entre|por)\b""", RegexOption.IGNORE_CASE)
+    private val REGEX_INFIX_POR = Regex("""(?<=[\d\)xyz])\s+por\s+(?=[\d\(xyz])""", RegexOption.IGNORE_CASE)
+    private val REGEX_INFIX_ENTRE = Regex("""(?<=[\d\)xyz])\s+entre\s+(?=[\d\(xyz])""", RegexOption.IGNORE_CASE)
+    private val REGEX_CARET_SPACES = Regex("""\s*\^\s*""")
+    private val REGEX_MULTI_SPACES = Regex("""\s{2,}""")
+
+    internal fun normalizeSpanishMathPhrasing(raw: String): String {
+        if (raw.isBlank() || !raw.any { it.isLetter() }) return raw
+        if (!REGEX_SPANISH_MATH_CUE.containsMatchIn(raw)) return raw
+        var t = raw
+
+        t = REGEX_COMPOUND_TENS.replace(t) { m ->
+            val tens = SPANISH_TENS_MAP[m.groupValues[1].lowercase()] ?: 0
+            val unit = SPANISH_UNITS_MAP[m.groupValues[2].lowercase()] ?: 0
+            (tens + unit).toString()
+        }
+
+        t = REGEX_SPANISH_WORD.replace(t) { m ->
+            SPANISH_NUMBER_WORDS[m.value.lowercase()] ?: m.value
+        }
+
+        t = t
+            .replace(REGEX_IGUAL_A, " = ")
+            .replace(REGEX_POR_CIENTO, "$1%")
+            .replace(REGEX_AL_CUADRADO, "$1^2")
+            .replace(REGEX_AL_CUBO, "$1^3")
+            .replace(REGEX_ELEVADO_PAREN, "^($1)")
+            .replace(REGEX_ELEVADO_NEG, "^(-$1)")
+            .replace(REGEX_ELEVADO_VAL, "^$1")
+            .replace(REGEX_A_LA_PAREN, "$1^($2)")
+            .replace(REGEX_A_LA_NEG, "$1^(-$2)")
+            .replace(REGEX_A_LA_VAL, "$1^$2")
+            .replace(REGEX_MAS, " + ")
+            .replace(REGEX_MENOS, " - ")
+            .replace(REGEX_MULT_POR, " * ")
+            .replace(REGEX_DIV_ENTRE, " / ")
+            .replace(REGEX_INFIX_POR, " * ")
+            .replace(REGEX_INFIX_ENTRE, " / ")
+            .replace(REGEX_CARET_SPACES, "^")
+            .replace(REGEX_MULTI_SPACES, " ")
+            .trim()
+        return t
+    }
+
+    private fun replaceSpanishFunctionPrefix(
+        input: String,
+        prefixRegex: Regex,
+        funcName: String,
+        asSuffix: Boolean = false
+    ): String {
+        var current = input
+        var safety = 0
+        while (safety < 16) {
+            safety++
+            val match = prefixRegex.find(current) ?: break
+            var argStart = match.range.last + 1
+            while (argStart < current.length && current[argStart].isWhitespace()) argStart++
+            if (argStart >= current.length) break
+            val (argContent, argEnd) = if (current[argStart] == '(') {
+                var depth = 1
+                var k = argStart + 1
+                while (k < current.length && depth > 0) {
+                    if (current[k] == '(') depth++ else if (current[k] == ')') depth--
+                    k++
+                }
+                val inner = if (depth == 0) current.substring(argStart + 1, k - 1) else current.substring(argStart + 1)
+                inner.trim() to if (depth == 0) k else current.length
+            } else {
+                var k = argStart
+                if (current[k] == '+' || current[k] == '-') k++
+                while (k < current.length && !current[k].isWhitespace() &&
+                    (current[k].isLetterOrDigit() || current[k] in "._*/^")
+                ) {
+                    k++
+                }
+                if (k == argStart) break
+                current.substring(argStart, k) to k
+            }
+            val replacement = if (asSuffix) {
+                if (argContent.any { !it.isDigit() && it != '.' }) "($argContent)$funcName" else "$argContent$funcName"
+            } else {
+                "$funcName($argContent)"
+            }
+            current = current.substring(0, match.range.first) + replacement + current.substring(argEnd)
+        }
+        return current
+    }
+
+    /**
+     * Converts balanced LaTeX fractions `\frac{num}{den}` (including nested braces) into
+     * unambiguous inline math syntax compatible with arithmetic, linear, and AST parsers.
+     */
+    fun convertLatexFractionsToInline(raw: String): String {
+        if (!raw.contains("\\frac")) return raw
+        val out = StringBuilder(raw.length)
+        var i = 0
+        while (i < raw.length) {
+            if (raw.startsWith("\\frac", startIndex = i)) {
+                var p = i + 5
+                while (p < raw.length && raw[p].isWhitespace()) p++
+                val numGroup = extractBraceGroup(raw, p)
+                if (numGroup != null) {
+                    var q = numGroup.second
+                    while (q < raw.length && raw[q].isWhitespace()) q++
+                    val denGroup = extractBraceGroup(raw, q)
+                    if (denGroup != null) {
+                        val numInner = convertLatexFractionsToInline(numGroup.first.trim())
+                        val denInner = convertLatexFractionsToInline(denGroup.first.trim())
+                        if (numInner.isNotEmpty() && denInner.isNotEmpty()) {
+                            var look = denGroup.second
+                            while (look < raw.length && raw[look].isWhitespace()) look++
+                            val nextChar = raw.getOrNull(look)
+                            val isPlainDigits = numInner.all { it.isDigit() } && denInner.all { it.isDigit() }
+                            val needsParenForFollow = nextChar != null && (nextChar.isLetter() || nextChar == '(')
+                            when {
+                                isPlainDigits && !needsParenForFollow -> out.append("$numInner/$denInner")
+                                isPlainDigits && needsParenForFollow -> out.append("($numInner/$denInner)")
+                                else -> out.append("(($numInner)/($denInner))")
+                            }
+                            i = denGroup.second
+                            continue
+                        }
+                    }
+                }
+            }
+            out.append(raw[i])
+            i++
+        }
+        return out.toString()
+    }
+
+    private fun extractBraceGroup(text: String, startIndex: Int): Pair<String, Int>? {
+        if (startIndex >= text.length || text[startIndex] != '{') return null
+        var depth = 0
+        var i = startIndex
+        while (i < text.length) {
+            when (text[i]) {
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) {
+                        return text.substring(startIndex + 1, i) to (i + 1)
+                    }
+                }
+            }
+            i++
+        }
+        return null
+    }
+
+    data class PreprocessedInput(
+        val normalized: String,
+        val corrections: List<String>
+    )
+
+    fun preprocessAndCorrectInput(rawInput: String): PreprocessedInput {
+        val corrections = mutableListOf<String>()
+        var text = rawInput.trim()
+        if (text.isEmpty()) return PreprocessedInput("", corrections)
+
+        // Strip conversational prefixes that shouldn't block local equation solving or correction
+        val stripped = text.replace(REGEX_PREP_PREFIX, "").trim()
+        if (stripped != text && stripped.isNotEmpty()) {
+            text = stripped
+            corrections.add("Se limpió el texto introductorio alrededor de la expresión")
+        }
+
+        val withInlineFracs = convertLatexFractionsToInline(text)
+        if (withInlineFracs != text) {
+            text = withInlineFracs
+            corrections.add("Fracciones LaTeX normalizadas")
+        }
+
+        text = text
             .replace("−", "-")
             .replace("×", "*")
             .replace("·", "*")
             .replace("÷", "/")
             .replace("≤", "<=")
             .replace("≥", ">=")
-            .replace("²", "^2")
-            .replace("³", "^3")
+            .replace("≠", "!=")
+            .replace(REGEX_NEG_SUPERSCRIPT) { m -> "^(-${superscriptsToAscii(m.groupValues[1])})" }
+            .replace(REGEX_POS_SUPERSCRIPT) { m -> "^(${superscriptsToAscii(m.groupValues[1])})" }
             .replace("π", "pi")
-            .replace(Regex("""√\s*\("""), "sqrt(")
-            .replace(Regex("""√\s*(\d+(?:\.\d+)?)"""), "sqrt($1)")
+            .replace(REGEX_PREP_SQRT_PAREN, "sqrt(")
+            .replace(REGEX_PREVIEW_SQRT_VAR, "sqrt($1)")
+            .replace(REGEX_PREP_CBRT_PAREN, "cbrt(")
+            .replace(REGEX_PREVIEW_CBRT_VAR, "cbrt($1)")
+            .replace(REGEX_PREP_ABS, "abs($1)")
+
+        // Normalize Spanish natural phrasing for offline scientific & power operations
+        val beforePhrase = text
+        text = normalizeSpanishMathPhrasing(text)
+        text = replaceSpanishFunctionPrefix(text, REGEX_PREP_FACT_DE, "!", asSuffix = true)
+        text = replaceSpanishFunctionPrefix(text, REGEX_PREP_RAIZ_CUAD_DE, "sqrt")
+        text = replaceSpanishFunctionPrefix(text, REGEX_PREP_RAIZ_CUB_DE, "cbrt")
+        text = replaceSpanishFunctionPrefix(text, REGEX_PREP_RAIZ_DE, "sqrt")
+        text = replaceSpanishFunctionPrefix(text, REGEX_PREP_ARCSEN_DE, "asin")
+        text = replaceSpanishFunctionPrefix(text, REGEX_PREP_ARCCOS_DE, "acos")
+        text = replaceSpanishFunctionPrefix(text, REGEX_PREP_ARCTAN_DE, "atan")
+        text = replaceSpanishFunctionPrefix(text, REGEX_PREP_SEN_DE, "sin")
+        text = replaceSpanishFunctionPrefix(text, REGEX_PREP_COS_DE, "cos")
+        text = replaceSpanishFunctionPrefix(text, REGEX_PREP_TAN_DE, "tan")
+        text = replaceSpanishFunctionPrefix(text, REGEX_PREP_LN_DE, "ln")
+        text = replaceSpanishFunctionPrefix(text, REGEX_PREP_LOG_DE, "log")
+        text = text.replace(REGEX_PREP_INV_DE, "($1)^(-1)")
+        if (text != beforePhrase) {
+            corrections.add("Expresión verbal convertida a notación matemática")
+        }
+
+        // Convert spaced multiplication like "5 x 4" (only when no '=' is present and flanked by numbers)
+        if (!text.contains("=")) {
+            if (REGEX_SPACED_MULT_X.containsMatchIn(text)) {
+                text = REGEX_SPACED_MULT_X.replace(text, "$1 * $2")
+                corrections.add("Operador 'x' interpretado como multiplicación")
+            }
+        }
+
+        if (text.contains("==")) {
+            text = text.replace("==", "=")
+            corrections.add("Se normalizó '==' a '='")
+        }
+
+        // Convert Spanish decimal commas (e.g. 0,5 or 2,5x) into dots
+        if (REGEX_DECIMAL_COMMA.containsMatchIn(text)) {
+            text = REGEX_DECIMAL_COMMA.replace(text, "$1.$2")
+            corrections.add("Coma decimal convertida a punto")
+        }
+
+        // Strip dangling trailing '=' (e.g., "2x + 5 =" or "3 + 4 =")
+        if (text.endsWith("=") && text.count { it == '=' } == 1) {
+            text = text.dropLast(1).trim()
+            corrections.add("Se eliminó un signo '=' incompleto al final")
+        }
+
+        // Collapse accidental double operators (e.g., "+-", "--", "++") without touching <=, >=, !=
+        val collapsedOps = text
+            .replace(REGEX_OP_PLUS_MINUS, " - ")
+            .replace(REGEX_OP_MINUS_PLUS, " - ")
+            .replace(REGEX_OP_PLUS_PLUS, " + ")
+            .replace(REGEX_OP_MINUS_MINUS, " + ")
+            .replace(REGEX_MULTI_SPACES, " ")
+            .trim()
+        if (collapsedOps != text) {
+            text = collapsedOps
+            corrections.add("Signos consecutivos simplificados")
+        }
+
+        // Auto-balance unmatched parentheses (e.g. "2(x - 3 = 10" or "(3 + 4^2")
+        val openCount = text.count { it == '(' }
+        val closeCount = text.count { it == ')' }
+        if (openCount > closeCount) {
+            val missing = openCount - closeCount
+            if (text.contains("=") && !text.contains(";")) {
+                val eqIdx = text.indexOf('=')
+                val lhsPart = text.substring(0, eqIdx).trimEnd()
+                val rhsPart = text.substring(eqIdx + 1)
+                val lhsDiff = lhsPart.count { it == '(' } - lhsPart.count { it == ')' }
+                if (lhsDiff > 0) {
+                    val fixedLhs = lhsPart + ")".repeat(lhsDiff)
+                    val rhsDiff = rhsPart.count { it == '(' } - rhsPart.count { it == ')' }
+                    val fixedRhs = if (rhsDiff > 0) rhsPart + ")".repeat(rhsDiff) else rhsPart
+                    text = "$fixedLhs = $fixedRhs"
+                } else {
+                    text += ")".repeat(missing)
+                }
+            } else {
+                text += ")".repeat(missing)
+            }
+            corrections.add("Paréntesis faltantes cerrados automáticamente")
+        } else if (closeCount > openCount) {
+            var extra = closeCount - openCount
+            while (extra > 0 && text.endsWith(")")) {
+                text = text.dropLast(1).trimEnd()
+                extra--
+            }
+            if (extra != closeCount - openCount) {
+                corrections.add("Paréntesis de cierre sobrante eliminado")
+            }
+        }
+
+        return PreprocessedInput(text.trim(), corrections)
+    }
+
+    private fun attachAutoCorrections(sol: MathSolution, corrections: List<String>): MathSolution {
+        if (corrections.isEmpty() || sol.steps.isEmpty()) return sol
+        val first = sol.steps.first()
+        val correctionText = "Corrección automática: ${corrections.joinToString("; ")}."
+        val mergedNote = if (first.simplificationNote.isNullOrBlank()) {
+            correctionText
+        } else {
+            "${first.simplificationNote} $correctionText"
+        }
+        return sol.copy(steps = listOf(first.copy(simplificationNote = mergedNote)) + sol.steps.drop(1))
+    }
+
+    fun solveLocalMathProblem(
+        rawInput: String,
+        preferSymbolicForm: Boolean = true,
+        onlyPowers: Boolean = false,
+        angleUnit: AngleUnit? = null
+    ): MathSolution? {
+        val prep = preprocessAndCorrectInput(rawInput)
+        val input = prep.normalized
         if (input.isEmpty()) return null
 
+        val solved = solveNormalizedMathProblem(input, preferSymbolicForm, onlyPowers, angleUnit) ?: return null
+        return attachAutoCorrections(solved, prep.corrections)
+    }
+
+    private fun solveNormalizedMathProblem(
+        input: String,
+        preferSymbolicForm: Boolean,
+        onlyPowers: Boolean,
+        angleUnit: AngleUnit?
+    ): MathSolution? {
         // 1. Percentage problems (e.g., "25% de 240", "15% of 80")
         solvePercentage(input, onlyPowers)?.let { return it }
 
-        // 2. Polynomial derivatives (e.g., "derivada de 3x^3 - 4x + 1", "d/dx (x^2 + 3x)")
+        // 2. Polynomial derivatives, integrals, and Ruffini factorization
         solveDerivative(input)?.let { return it }
+        CalculusAndPolySolvers.solveIntegral(input)?.let { return it }
+        CalculusAndPolySolvers.solvePolynomialFactorization(input)?.let { return it }
 
-        // 3. 2x2 Linear system separated by ; or newline (or comma with 2 equations)
+        // 3. Function evaluation at a point (e.g., "f(x) = 2x^2 + 1; f(3)" or "evaluar x^2 - 1 en x = 4")
+        solveFunctionEvaluationAtPoint(input, onlyPowers, angleUnit)?.let { return it }
+
+        // 4. 2x2 Linear system separated by ; or newline (or comma with 2 equations)
         if (input.contains(";") || input.contains("\n") ||
             (input.count { it == '=' } == 2 && input.contains(","))
         ) {
-            val parts = input.split(Regex("[;\\n,]+")).map { it.trim() }.filter { it.isNotEmpty() }
+            val parts = input.split(REGEX_SYS_SPLIT).map { it.trim() }.filter { it.isNotEmpty() }
             if (parts.size == 2 && parts.all { it.contains("=") }) {
                 solveLinearSystem2x2(parts[0], parts[1])?.let { return it }
             }
         }
 
-        // 4. Function definition for analysis & graphing (y = ... or f(x) = ...)
-        if (Regex("""^(y|f\s*\(\s*x\s*\))\s*=""", RegexOption.IGNORE_CASE).containsMatchIn(input) &&
+        // 5. Function definition for analysis & graphing (y = ... or f(x) = ... / g(x) = ... / f(t) = ...)
+        if (REGEX_FN_HEADER_CHECK.containsMatchIn(input) &&
             !input.contains(";")
         ) {
-            solveFunctionAnalysis(input)?.let { return it }
+            val eqSides = input.split("=")
+            val rhsTrim = if (eqSides.size == 2) eqSides[1].trim() else ""
+            val isPlainNumber = rhsTrim.matches(REGEX_PLAIN_NUMBER)
+            val isConstantExprY = eqSides.size == 2 &&
+                eqSides[0].trim().equals("y", ignoreCase = true) &&
+                !isPlainNumber &&
+                LocalEquationSolver.detectSingleUnknownVariable(rhsTrim) == null
+            if (!isConstantExprY) {
+                solveFunctionAnalysis(input, angleUnit)?.let { return it }
+            }
         }
 
-        // 5. Linear inequalities (<, <=, >, >=)
-        solveLinearInequality(input)?.let { return it }
+        // 6. Linear inequalities (<, <=, >, >=, !=)
+        solveLinearInequality(input, angleUnit, onlyPowers)?.let { return it }
 
-        // 6. Single equation with '='
-        if (input.contains("=") && !input.contains("<") && !input.contains(">")) {
+        // 7. Single equation with '='
+        if (input.contains("=") && !input.contains("<") && !input.contains(">") &&
+            !input.contains("!=") && !input.contains("≠")
+        ) {
             val sides = input.split("=")
             if (sides.size == 2) {
                 val detectedVar = LocalEquationSolver.detectSingleUnknownVariable(input)
@@ -215,21 +808,33 @@ object MathEngine {
                     if (solved != null) {
                         return restoreVariableInSolution(solved, originalInput = input, varName = detectedVar)
                     }
-                    LocalEquationSolver.solveEquationLocal(normLhs, normRhs, input, detectedVar)?.let { return it }
-                } else if (detectedVar.equals("x", ignoreCase = true) || (detectedVar == null && !input.contains("y", ignoreCase = true))) {
+                    LocalEquationSolver.solveEquationLocal(normLhs, normRhs, input, detectedVar, angleUnit, onlyPowers)?.let { return it }
+                } else if (detectedVar.equals("x", ignoreCase = true)) {
                     solveSingleVarQuadraticOrLinear(sides[0], sides[1], input)?.let { return it }
                     solveLinearWithParenthesesOrFractions(sides[0], sides[1], input)?.let { return it }
-                    LocalEquationSolver.solveEquationLocal(sides[0], sides[1], input, "x")?.let { return it }
+                    LocalEquationSolver.solveEquationLocal(sides[0], sides[1], input, "x", angleUnit, onlyPowers)?.let { return it }
+                } else if (detectedVar == null && !input.contains("y", ignoreCase = true)) {
+                    // Constant equality verification and correction (e.g., "3 + 5 = 9" -> "3 + 5 = 8")
+                    LocalEquationSolver.verifyOrCorrectNumericEquality(sides[0], sides[1], input, angleUnit, onlyPowers)?.let { return it }
+                    solveSingleVarQuadraticOrLinear(sides[0], sides[1], input)?.let { return it }
+                    solveLinearWithParenthesesOrFractions(sides[0], sides[1], input)?.let { return it }
+                    LocalEquationSolver.solveEquationLocal(sides[0], sides[1], input, "x", angleUnit, onlyPowers)?.let { return it }
                 }
             }
         }
 
-        // 7. Symbolic expressions: powers, roots/radicals, pi/e constants, logs, notable trig, factorials, scientific AST
+        // 8. Symbolic expressions: powers, roots/radicals, pi/e constants, logs, notable trig, factorials, scientific AST
         if (!input.contains("=")) {
-            SymbolicMathSolvers.solve(input, preferSymbolicForm, onlyPowers)?.let { return it }
+            SymbolicMathSolvers.solve(input, preferSymbolicForm, onlyPowers, angleUnit)?.let { return it }
             solveFractionArithmetic(input, onlyPowers)?.let { return it }
             solveGeneralArithmetic(input, preferSymbolicForm, onlyPowers)?.let { return it }
-            LocalEquationSolver.solveScientificExpression(input, onlyPowers)?.let { return it }
+            LocalEquationSolver.solveScientificExpression(input, onlyPowers, angleUnit)?.let { return it }
+
+            // 9. Standalone algebraic/transcendental function expression in a single variable (e.g., "sin(x)", "x^2 - 4", "10^x")
+            val singleVar = LocalEquationSolver.detectSingleUnknownVariable(input)
+            if (singleVar != null) {
+                solveFunctionAnalysis("f($singleVar) = $input", angleUnit)?.let { return it }
+            }
         }
 
         return null
@@ -259,7 +864,7 @@ object MathEngine {
     }
 
     private fun solvePercentage(input: String, onlyPowers: Boolean = false): MathSolution? {
-        val m = Regex("""^([+-]?\d+(?:\.\d+)?)\s*%\s*(?:de|of)\s*([+-]?\d+(?:\.\d+)?)$""", RegexOption.IGNORE_CASE)
+        val m = REGEX_PERCENT_OF
             .matchEntire(input) ?: return null
         val pct = m.groupValues[1].toDoubleOrNull() ?: return null
         val base = m.groupValues[2].toDoubleOrNull() ?: return null
@@ -346,7 +951,7 @@ object MathEngine {
 
     private fun solveDerivative(input: String): MathSolution? {
         val cleaned = input
-            .replace(Regex("""^(?:derivada\s+de|derivar|d/dx)\s*""", RegexOption.IGNORE_CASE), "")
+            .replace(REGEX_DERIV_PREFIX, "")
             .trim()
         if (cleaned.length == input.trim().length) return null // Not explicitly a derivative request
 
@@ -455,14 +1060,13 @@ object MathEngine {
         )
     }
 
-    private fun parsePolynomialTerms(expr: String): List<Pair<Double, Int>>? {
-        val clean = expr.replace("\\s+".toRegex(), "")
-        if (clean.isEmpty() || !Regex("""^[+\-0-9.xX^*]+$""").matches(clean)) return null
+    internal fun parsePolynomialTerms(expr: String): List<Pair<Double, Int>>? {
+        val clean = expr.replace(REGEX_WS, "")
+        if (clean.isEmpty() || !REGEX_POLY_ALLOWED.matches(clean)) return null
         val norm = if (clean.startsWith("+") || clean.startsWith("-")) clean else "+$clean"
-        val termRegex = Regex("""([+-])([^+-]+)""")
         val grouped = linkedMapOf<Int, Double>()
         var len = 0
-        for (m in termRegex.findAll(norm)) {
+        for (m in REGEX_POLY_TERM.findAll(norm)) {
             len += m.value.length
             val sign = if (m.groupValues[1] == "-") -1.0 else 1.0
             val body = m.groupValues[2].lowercase().replace("*", "")
@@ -494,7 +1098,7 @@ object MathEngine {
             .map { it.value to it.key }
     }
 
-    private fun formatPolynomialTermStandalone(coef: Double, exp: Int): String {
+    internal fun formatPolynomialTermStandalone(coef: Double, exp: Int): String {
         val absC = abs(coef)
         val sign = if (coef < 0) "-" else ""
         val cStr = if (exp > 0 && abs(absC - 1.0) < 1e-9) "" else formatDecimal(absC)
@@ -505,7 +1109,7 @@ object MathEngine {
         }
     }
 
-    private fun formatPolynomialLatex(terms: List<Pair<Double, Int>>): String {
+    internal fun formatPolynomialLatex(terms: List<Pair<Double, Int>>): String {
         return terms.mapIndexed { idx, (coef, exp) ->
             val absC = abs(coef)
             val sign = when {
@@ -524,7 +1128,7 @@ object MathEngine {
         }.joinToString("")
     }
 
-    private fun formatPolynomialEvalExpr(terms: List<Pair<Double, Int>>): String {
+    internal fun formatPolynomialEvalExpr(terms: List<Pair<Double, Int>>): String {
         return terms.mapIndexed { idx, (coef, exp) ->
             val prefix = if (idx == 0) "" else " + "
             val body = when (exp) {
@@ -536,9 +1140,134 @@ object MathEngine {
         }.joinToString("")
     }
 
-    private fun solveFunctionAnalysis(input: String): MathSolution? {
-        val compiled = MathEval.compileMathExpression(input) ?: return null
-        val rhs = input.replace(Regex("""^(y|f\s*\(\s*x\s*\))\s*=\s*""", RegexOption.IGNORE_CASE), "").trim()
+    private fun solveFunctionEvaluationAtPoint(
+        input: String,
+        onlyPowers: Boolean,
+        angleUnit: AngleUnit?
+    ): MathSolution? {
+        val useDegrees = angleUnit == AngleUnit.DEG
+        var fnName = "f"
+        var varName = "x"
+        var rawExpr: String? = null
+        var rawPoint: String? = null
+
+        // Pattern 1: "f(x) = 2x^2 + 1; f(3)"
+        val callMatch = REGEX_FN_CALL_EVAL.matchEntire(input.trim())
+        if (callMatch != null) {
+            fnName = callMatch.groupValues[1]
+            varName = callMatch.groupValues[2]
+            rawExpr = callMatch.groupValues[3].trim()
+            rawPoint = callMatch.groupValues[4].trim()
+        } else {
+            // Pattern 2: "evaluar 2x^2 + 1 en x = 3" or "2x^2 + 1 para x = 3"
+            val evalMatch = REGEX_FN_EVAL_WORD.matchEntire(input.trim())
+            if (evalMatch != null) {
+                rawExpr = evalMatch.groupValues[1].trim()
+                varName = evalMatch.groupValues[2]
+                rawPoint = evalMatch.groupValues[3].trim()
+            }
+        }
+
+        if (rawExpr == null || rawPoint == null) return null
+
+        val pointVal = MathEval.compileMathExpression(
+            LocalEquationSolver.normalizePercentOperators(rawPoint),
+            useDegrees = useDegrees
+        )?.invoke(0.0) ?: return null
+        if (!pointVal.isFinite()) return null
+
+        val exprForEval = if (!varName.equals("x", ignoreCase = true)) {
+            LocalEquationSolver.replaceVariableName(rawExpr, varName, "x")
+        } else {
+            rawExpr
+        }
+        val compiled = MathEval.compileMathExpression(
+            LocalEquationSolver.normalizePercentOperators(exprForEval),
+            useDegrees = useDegrees
+        ) ?: return null
+        val yVal = compiled(pointVal)
+        if (!yVal.isFinite()) return null
+
+        val xStr = formatDecimal(pointVal)
+        val yStr = formatDecimal(yVal)
+        val substitutedExpr = LocalEquationSolver.replaceVariableName(rawExpr, varName, "($xStr)")
+        val exprLatex = formatRawPreviewLatex(rawExpr)
+        val subLatex = formatRawPreviewLatex(substitutedExpr)
+        val powForm = toExactFractionOrDecimal(yVal)?.let {
+            SymbolicMathSolvers.toPowerFormLatex(it, forceSinglePrimeExp = onlyPowers)
+        }
+        val finalLatex = if (onlyPowers && powForm != null) powForm else yStr
+
+        val steps = listOf(
+            MathStep(
+                stepNumber = 1,
+                title = "Identificar la función y el valor a evaluar",
+                ruleApplied = "Sustitución funcional $fnName($varName)",
+                explanation = "Evaluamos la expresión $fnName($varName) sustituyendo $varName = $xStr.",
+                mathLatex = "$fnName($varName) = $exprLatex,\\quad $varName = $xStr"
+            ),
+            MathStep(
+                stepNumber = 2,
+                title = "Reemplazar la variable por $xStr",
+                ruleApplied = "Sustitución directa",
+                explanation = "Cambiamos cada aparición de $varName por el valor numérico ($xStr).",
+                mathLatex = "$fnName($xStr) = $subLatex"
+            ),
+            MathStep(
+                stepNumber = 3,
+                title = "Operar y obtener el valor final",
+                ruleApplied = "Evaluación aritmética/científica local",
+                explanation = "Resolvemos todas las operaciones respetando la prioridad de paréntesis, potencias y funciones.",
+                mathLatex = "$fnName($xStr) = $finalLatex"
+            )
+        )
+
+        return MathSolution(
+            id = "fneval-${System.currentTimeMillis()}",
+            title = "Evaluación exacta de función",
+            topic = "Funciones y Gráficas",
+            problemLatex = "$fnName($varName) = $exprLatex,\\; $fnName($xStr)",
+            steps = steps,
+            exactResultLatex = "$fnName($xStr) = $finalLatex",
+            decimalApproximation = if (onlyPowers) null else yStr,
+            fullNumberLatex = if (onlyPowers) null else yStr,
+            powerFormLatex = powForm,
+            isOnlyPowersResult = onlyPowers,
+            graphSpec = GraphSpec(
+                xRange = min(-4.0, pointVal - 3.0) to max(4.0, pointVal + 3.0),
+                yRange = min(-4.0, yVal - 3.0) to max(4.0, yVal + 3.0),
+                functions = listOf(
+                    GraphFunction(
+                        expr = exprForEval,
+                        latex = "y = $exprLatex",
+                        label = "$fnName($varName)",
+                        colorHex = "#0284C7"
+                    )
+                ),
+                points = listOf(
+                    GraphPoint(pointVal, yVal, "$fnName($xStr) = $yStr", PointKind.INTERSECTION)
+                )
+            )
+        )
+    }
+
+    private fun solveFunctionAnalysis(input: String, angleUnit: AngleUnit? = null): MathSolution? {
+        val useDegrees = angleUnit == AngleUnit.DEG
+        val headerMatch = REGEX_FN_ANALYSIS_HEADER
+            .matchEntire(input.trim())
+        val rawVar = headerMatch?.groupValues?.get(2)?.takeIf { it.isNotBlank() } ?: "x"
+        val rawRhs = headerMatch?.groupValues?.get(3)?.trim()
+            ?: input.replace(REGEX_FN_ANALYSIS_STRIP, "").trim()
+        val rhsForEval = if (!rawVar.equals("x", ignoreCase = true)) {
+            LocalEquationSolver.replaceVariableName(rawRhs, rawVar, "x")
+        } else {
+            rawRhs
+        }
+
+        val compiled = MathEval.compileMathExpression(
+            LocalEquationSolver.normalizePercentOperators(rhsForEval),
+            useDegrees = useDegrees
+        ) ?: return null
         val y0 = compiled(0.0)
         val sampleXs = listOf(-2.0, -1.0, 0.0, 1.0, 2.0)
         val sampleRows = sampleXs.mapNotNull { x ->
@@ -576,22 +1305,23 @@ object MathEngine {
             "f(${formatDecimal(sx)}) = ${formatDecimal(sy)}"
         }
 
+        val rhsLatex = formatRawPreviewLatex(rawRhs)
         val steps = listOf(
             MathStep(
                 stepNumber = 1,
                 title = "Identificar la regla de correspondencia",
-                ruleApplied = "Evaluación de función real f(x)",
-                explanation = "Analizamos la expresión f(x) = $rhs para obtener su corte con el eje Y, sus valores en puntos clave y su gráfica.",
-                mathLatex = "f(x) = ${formatRawPreviewLatex(rhs)}"
+                ruleApplied = "Evaluación de función real f($rawVar)",
+                explanation = "Analizamos la expresión f($rawVar) = $rawRhs para obtener su corte con el eje Y, sus valores en puntos clave y su gráfica.",
+                mathLatex = "f($rawVar) = $rhsLatex"
             ),
             MathStep(
                 stepNumber = 2,
-                title = "Calcular la intersección con el eje Y (x = 0)",
-                ruleApplied = "Evaluación en x = 0",
+                title = "Calcular la intersección con el eje Y ($rawVar = 0)",
+                ruleApplied = "Evaluación en $rawVar = 0",
                 explanation = if (y0.isFinite()) {
-                    "Al sustituir x = 0 obtenemos el punto de corte vertical (0, ${formatDecimal(y0)})."
+                    "Al sustituir $rawVar = 0 obtenemos el punto de corte vertical (0, ${formatDecimal(y0)})."
                 } else {
-                    "La función presenta una restricción de dominio en x = 0."
+                    "La función presenta una restricción de dominio en $rawVar = 0."
                 },
                 mathLatex = if (y0.isFinite()) "f(0) = ${formatDecimal(y0)}" else "f(0) \\text{ indefinido}"
             ),
@@ -600,7 +1330,7 @@ object MathEngine {
                 title = "Tabla de valores y raíces aproximadas",
                 ruleApplied = "Tabulación en el plano cartesiano",
                 explanation = "Evaluamos puntos representativos para trazar la curva en la pestaña Gráfica.",
-                mathLatex = tableLatex.ifEmpty { "f(x) = ${formatRawPreviewLatex(rhs)}" }
+                mathLatex = tableLatex.ifEmpty { "f($rawVar) = $rhsLatex" }
             )
         )
 
@@ -614,16 +1344,16 @@ object MathEngine {
             topic = "Funciones y Gráficas",
             problemLatex = formatRawPreviewLatex(input),
             steps = steps,
-            exactResultLatex = "f(x) = ${formatRawPreviewLatex(rhs)}",
+            exactResultLatex = "f($rawVar) = $rhsLatex",
             decimalApproximation = if (y0.isFinite()) "Corte Y: (0, ${formatDecimal(y0)})" else null,
             graphSpec = GraphSpec(
                 xRange = -6.0 to 6.0,
                 yRange = yMin to yMax,
                 functions = listOf(
                     GraphFunction(
-                        expr = rhs,
-                        latex = "y = ${formatRawPreviewLatex(rhs)}",
-                        label = "y = $rhs",
+                        expr = rhsForEval,
+                        latex = "y = $rhsLatex",
+                        label = "y = $rawRhs",
                         colorHex = "#0284C7"
                     )
                 ),
@@ -632,25 +1362,175 @@ object MathEngine {
         )
     }
 
-    private fun solveLinearInequality(input: String): MathSolution? {
+    private fun solveLinearInequality(
+        input: String,
+        angleUnit: AngleUnit? = null,
+        onlyPowers: Boolean = false
+    ): MathSolution? {
         val op = when {
+            input.contains("!=") -> "!="
             input.contains("<=") -> "<="
             input.contains(">=") -> ">="
             input.contains("<") -> "<"
             input.contains(">") -> ">"
             else -> return null
         }
-        val parts = input.split(op)
+        val detectedVar = LocalEquationSolver.detectSingleUnknownVariable(input)
+        val normalizedInput = if (detectedVar != null && !detectedVar.equals("x", ignoreCase = true)) {
+            LocalEquationSolver.replaceVariableName(input, detectedVar, "x")
+        } else {
+            input
+        }
+        val parts = normalizedInput.split(op)
         if (parts.size != 2) return null
 
-        val lhs = parseLinearExpr(parts[0]) ?: return null
-        val rhs = parseLinearExpr(parts[1]) ?: return null
+        val lhs = try {
+            parseLinearExpr(parts[0])
+        } catch (_: ArithmeticException) {
+            null
+        }
+        val rhs = try {
+            parseLinearExpr(parts[1])
+        } catch (_: ArithmeticException) {
+            null
+        }
+        if (lhs == null || rhs == null) {
+            if (detectedVar == null && !input.contains("y", ignoreCase = true)) {
+                val origParts = input.split(op)
+                if (origParts.size == 2) {
+                    return LocalEquationSolver.verifyConstantInequality(
+                        origParts[0],
+                        origParts[1],
+                        op,
+                        input,
+                        angleUnit
+                    )
+                }
+            }
+            if (op == "!=" && detectedVar != null) {
+                val eqInput = "${parts[0]} = ${parts[1]}"
+                val solvedEq = solveSingleVarQuadraticOrLinear(parts[0], parts[1], eqInput)
+                    ?: LocalEquationSolver.solveEquationLocal(parts[0], parts[1], eqInput, "x", angleUnit, onlyPowers)
+                if (solvedEq != null) {
+                    val neqSol = when {
+                        solvedEq.exactResultLatex.contains("Identidad", ignoreCase = true) -> solvedEq.copy(
+                            title = "Desigualdad (≠) sin solución",
+                            topic = "Álgebra y Desigualdades",
+                            problemLatex = formatRawPreviewLatex(input),
+                            exactResultLatex = "\\text{Sin solución real}",
+                            decimalApproximation = "Contradicción (identidad bajo ≠)"
+                        )
+                        solvedEq.exactResultLatex.contains("Sin solución", ignoreCase = true) -> solvedEq.copy(
+                            title = "Desigualdad (≠) siempre verdadera",
+                            topic = "Álgebra y Desigualdades",
+                            problemLatex = formatRawPreviewLatex(input),
+                            exactResultLatex = "\\forall x \\in \\mathbb{R}",
+                            decimalApproximation = "Válida para todo x ∈ ℝ"
+                        )
+                        else -> solvedEq.copy(
+                            title = "Resolución de desigualdad (≠)",
+                            topic = "Álgebra y Desigualdades",
+                            problemLatex = formatRawPreviewLatex(input),
+                            exactResultLatex = solvedEq.exactResultLatex.replace(" = ", " \\neq "),
+                            decimalApproximation = solvedEq.decimalApproximation?.replace(" = ", " ≠ ")?.replace("≈", "≠")
+                        )
+                    }
+                    return if (!detectedVar.equals("x", ignoreCase = true)) {
+                        restoreVariableInSolution(neqSol, originalInput = input, varName = detectedVar)
+                    } else {
+                        neqSol
+                    }
+                }
+            }
+            return null
+        }
 
-        val a = lhs.xCoef - rhs.xCoef
-        val b = rhs.constTerm - lhs.constTerm
-        if (a.num == 0L) return null
+        val (a, b) = try {
+            (lhs.xCoef - rhs.xCoef) to (rhs.constTerm - lhs.constTerm)
+        } catch (_: ArithmeticException) {
+            return null
+        }
+        if (a.num == 0L) {
+            val lCross = java.math.BigInteger.valueOf(lhs.constTerm.num).multiply(java.math.BigInteger.valueOf(rhs.constTerm.den))
+            val rCross = java.math.BigInteger.valueOf(rhs.constTerm.num).multiply(java.math.BigInteger.valueOf(lhs.constTerm.den))
+            val cmp = lCross.compareTo(rCross)
+            val isTrue = when (op) {
+                "!=" -> cmp != 0
+                "<" -> cmp < 0
+                "<=" -> cmp <= 0
+                ">" -> cmp > 0
+                ">=" -> cmp >= 0
+                else -> false
+            }
+            val lhsLatex = lhs.constTerm.toLatex()
+            val rhsLatex = rhs.constTerm.toLatex()
+            val opLatex = when (op) {
+                "!=" -> "\\neq"
+                "<=" -> "\\le"
+                ">=" -> "\\ge"
+                else -> op
+            }
+            if (detectedVar != null) {
+                val baseSol = MathSolution(
+                    id = "ineqconstvar-${System.currentTimeMillis()}",
+                    title = if (isTrue) "Desigualdad siempre verdadera" else "Desigualdad sin solución",
+                    topic = "Álgebra y Desigualdades",
+                    problemLatex = formatRawPreviewLatex(input),
+                    steps = listOf(
+                        MathStep(
+                            stepNumber = 1,
+                            title = "Reducir ambos miembros de la desigualdad",
+                            ruleApplied = "Eliminación de incógnitas semejantes",
+                            explanation = "Al simplificar los términos con x, la variable se cancela en ambos lados.",
+                            mathLatex = "${formatLinearSideLatex(lhs)} $opLatex ${formatLinearSideLatex(rhs)} \\implies $lhsLatex $opLatex $rhsLatex"
+                        ),
+                        MathStep(
+                            stepNumber = 2,
+                            title = "Evaluar la proposición resultante",
+                            ruleApplied = if (isTrue) "Desigualdad verdadera ∀x ∈ ℝ" else "Desigualdad falsa (conjunto vacío)",
+                            explanation = if (isTrue) {
+                                "La relación $lhsLatex $op $rhsLatex es siempre cierta independientemente del valor de x."
+                            } else {
+                                "La relación $lhsLatex $op $rhsLatex es falsa para cualquier número real x."
+                            },
+                            mathLatex = if (isTrue) "\\forall x \\in \\mathbb{R}" else "\\text{Sin solución real}"
+                        )
+                    ),
+                    exactResultLatex = if (isTrue) "\\forall x \\in \\mathbb{R}" else "\\text{Sin solución real}",
+                    decimalApproximation = if (isTrue) "Válida para todo x ∈ ℝ" else "Sin solución (contradicción)"
+                )
+                return if (!detectedVar.equals("x", ignoreCase = true)) {
+                    restoreVariableInSolution(baseSol, originalInput = input, varName = detectedVar)
+                } else {
+                    baseSol
+                }
+            }
+            val verdict = if (isTrue) "Verdadera" else "Falsa"
+            val displayRel = if (op == "!=") {
+                if (isTrue) "\\neq" else "="
+            } else {
+                opLatex
+            }
+            return MathSolution(
+                id = "ineq-const-${System.currentTimeMillis()}",
+                title = if (op == "!=") "Verificación de desigualdad (≠)" else "Verificación de desigualdad numérica",
+                topic = "Desigualdades",
+                problemLatex = formatRawPreviewLatex(input),
+                steps = listOf(
+                    MathStep(
+                        stepNumber = 1,
+                        title = "Evaluar ambos lados",
+                        ruleApplied = "Comparación directa de valores",
+                        explanation = "Calculamos cada lado de la relación para comprobar su validez.",
+                        mathLatex = "$lhsLatex $displayRel $rhsLatex"
+                    )
+                ),
+                exactResultLatex = "\\text{$verdict: } $lhsLatex $displayRel $rhsLatex",
+                decimalApproximation = verdict
+            )
+        }
 
-        val flipped = a.num < 0L
+        val flipped = op != "!=" && a.num < 0L
         val finalOp = if (!flipped) op else when (op) {
             "<" -> ">"
             "<=" -> ">="
@@ -658,14 +1538,20 @@ object MathEngine {
             ">=" -> "<="
             else -> op
         }
-        val solFrac = b / a
+        val solFrac = try {
+            b / a
+        } catch (_: ArithmeticException) {
+            return null
+        }
 
         val opLatex = when (op) {
+            "!=" -> "\\neq"
             "<=" -> "\\le"
             ">=" -> "\\ge"
             else -> op
         }
         val finalOpLatex = when (finalOp) {
+            "!=" -> "\\neq"
             "<=" -> "\\le"
             ">=" -> "\\ge"
             else -> finalOp
@@ -686,6 +1572,7 @@ object MathEngine {
             "${formatLinearCoeffLatex(lhs.xCoef, "x")} + ${formatLinearCoeffLatex(-rhs.xCoef, "x")}"
         }
         val intervalLatex = when (finalOp) {
+            "!=" -> "x \\in \\mathbb{R} \\setminus \\{${solFrac.toLatex()}\\}"
             "<" -> "x \\in \\left(-\\infty, ${solFrac.toLatex()}\\right)"
             "<=" -> "x \\in \\left(-\\infty, ${solFrac.toLatex()}\\right]"
             ">" -> "x \\in \\left(${solFrac.toLatex()}, +\\infty\\right)"
@@ -696,8 +1583,8 @@ object MathEngine {
             MathStep(
                 stepNumber = 1,
                 title = "Identificar ambos miembros de la desigualdad",
-                ruleApplied = "Análisis inicial de inecuación lineal",
-                explanation = "Observamos los términos con x y las constantes en cada miembro de la desigualdad.",
+                ruleApplied = if (op == "!=") "Análisis inicial de relación ≠" else "Análisis inicial de inecuación lineal",
+                explanation = "Observamos los términos con x y las constantes en cada miembro de la expresión.",
                 mathLatex = "${formatLinearSideLatex(lhs)} $opLatex ${formatLinearSideLatex(rhs)}"
             ),
             MathStep(
@@ -752,7 +1639,7 @@ object MathEngine {
             )
         )
 
-        return MathSolution(
+        val baseSolution = MathSolution(
             id = "ineq-${System.currentTimeMillis()}",
             title = "Resolución de desigualdad lineal",
             topic = "Álgebra y Desigualdades",
@@ -761,6 +1648,11 @@ object MathEngine {
             exactResultLatex = "x $finalOpLatex ${solFrac.toLatex()}",
             decimalApproximation = "x ${finalOp.replace("<=", "≤").replace(">=", "≥")} ${formatDecimal(solFrac.toDouble())}"
         )
+        return if (detectedVar != null && !detectedVar.equals("x", ignoreCase = true)) {
+            restoreVariableInSolution(baseSolution, originalInput = input, varName = detectedVar)
+        } else {
+            baseSolution
+        }
     }
 
     private data class LinearExpr(val xCoef: Fraction, val constTerm: Fraction) {
@@ -827,8 +1719,7 @@ object MathEngine {
                     LinearExpr(Fraction(1, 1), Fraction(0, 1))
                 }
                 else -> {
-                    val d = t.toDoubleOrNull() ?: return null
-                    val f = toExactFractionOrDecimal(d) ?: return null
+                    val f = parseLiteralToFraction(t) ?: return null
                     pos++
                     LinearExpr(Fraction(0, 1), f)
                 }
@@ -862,7 +1753,7 @@ object MathEngine {
                     rawTokens.add("x")
                     i++
                 }
-                c in charArrayOf('+', '-', '*', '/', '(', ')') -> {
+                c == '+' || c == '-' || c == '*' || c == '/' || c == '(' || c == ')' -> {
                     rawTokens.add(c.toString())
                     i++
                 }
@@ -895,13 +1786,91 @@ object MathEngine {
         lhsRaw: String,
         rhsRaw: String,
         originalInput: String
-    ): MathSolution? {
+    ): MathSolution? = try {
         val lhs = parseLinearExpr(lhsRaw) ?: return null
         val rhs = parseLinearExpr(rhsRaw) ?: return null
 
         val a = lhs.xCoef - rhs.xCoef
         val b = rhs.constTerm - lhs.constTerm
-        if (a.num == 0L) return null
+        if (a.num == 0L) {
+            val isIdentity = b.num == 0L
+            val expandedLhs = formatLinearSideLatex(lhs)
+            val expandedRhs = formatLinearSideLatex(rhs)
+            val probLatex = formatRawPreviewLatex(originalInput)
+            val diagSteps = listOf(
+                MathStep(
+                    stepNumber = 1,
+                    title = "Identificar la ecuación original",
+                    ruleApplied = "Análisis de igualdad lineal",
+                    explanation = "Analizamos ambos miembros de la ecuación antes de agrupar la incógnita.",
+                    mathLatex = probLatex
+                ),
+                MathStep(
+                    stepNumber = 2,
+                    title = "Desarrollar paréntesis y reducir cada lado",
+                    ruleApplied = "Propiedad distributiva a(b + c) = ab + ac",
+                    explanation = "Expandimos los términos en cada miembro de la igualdad.",
+                    mathLatex = "$expandedLhs = $expandedRhs"
+                ),
+                MathStep(
+                    stepNumber = 3,
+                    title = "Agrupar los términos con x",
+                    ruleApplied = "Transposición de variables",
+                    explanation = "Al pasar los términos con x al primer miembro, los coeficientes se cancelan entre sí.",
+                    mathLatex = "0x = ${b.toLatex()}"
+                ),
+                MathStep(
+                    stepNumber = 4,
+                    title = if (isIdentity) "Detectar identidad algebraica" else "Detectar inconsistencia o error algebraico",
+                    ruleApplied = if (isIdentity) "0 = 0 (identidad verdadera)" else "0 = ${b.toPlain()} (contradicción)",
+                    explanation = if (isIdentity) {
+                        "Ambos miembros son algebraicamente equivalentes: la igualdad se cumple siempre."
+                    } else {
+                        "El término izquierdo ($expandedLhs) difiere del derecho ($expandedRhs) en ${(-b).toPlain()}, lo cual es imposible."
+                    },
+                    mathLatex = "0 = ${b.toLatex()}"
+                ),
+                MathStep(
+                    stepNumber = 5,
+                    title = if (isIdentity) "Verificar con un ejemplo numérico" else "Mostrar la forma corregida del miembro derecho",
+                    ruleApplied = if (isIdentity) "Sustitución de prueba" else "Corrección de igualdad",
+                    explanation = if (isIdentity) {
+                        "Para cualquier número real x elegido, ambos miembros dan exactamente el mismo valor."
+                    } else {
+                        "Para que la igualdad fuera válida, el segundo miembro debería coincidir con $expandedLhs."
+                    },
+                    mathLatex = if (isIdentity) "$expandedLhs \\equiv $expandedRhs" else "$expandedLhs = $expandedLhs"
+                ),
+                MathStep(
+                    stepNumber = 6,
+                    title = "Conclusión definitiva",
+                    ruleApplied = if (isIdentity) "Infinitas soluciones reales" else "Conjunto solución vacío",
+                    explanation = if (isIdentity) {
+                        "La ecuación es una identidad válida para todo x ∈ ℝ."
+                    } else {
+                        "La ecuación original no tiene solución real porque es inconsistente."
+                    },
+                    mathLatex = if (isIdentity) "\\forall x \\in \\mathbb{R}" else "\\text{Sin solución real}"
+                )
+            )
+            return MathSolution(
+                id = "lindiag-${System.currentTimeMillis()}",
+                title = if (isIdentity) "Identidad algebraica verificada" else "Ecuación incompatible / error detectado",
+                topic = "Álgebra y Verificación",
+                problemLatex = probLatex,
+                steps = diagSteps,
+                exactResultLatex = if (isIdentity) {
+                    "\\text{Identidad: } \\forall x \\in \\mathbb{R}"
+                } else {
+                    "\\text{Sin solución (contradicción)}"
+                },
+                decimalApproximation = if (isIdentity) {
+                    "Válida para todo x ∈ ℝ"
+                } else {
+                    "Incorrecta: $expandedLhs ≠ $expandedRhs"
+                }
+            )
+        }
 
         val solFrac = b / a
         val lhsCheck = lhs.xCoef * solFrac + lhs.constTerm
@@ -982,6 +1951,7 @@ object MathEngine {
             steps = steps,
             exactResultLatex = "x = ${solFrac.toLatex()}",
             decimalApproximation = formatDecimal(solVal),
+            fullNumberLatex = solFrac.toLatex(),
             graphSpec = GraphSpec(
                 xRange = min(-4.0, solVal - 4.0) to max(4.0, solVal + 4.0),
                 yRange = min(-4.0, cVal - 3.0) to max(4.0, cVal + 3.0),
@@ -999,6 +1969,8 @@ object MathEngine {
                 )
             )
         )
+    } catch (_: ArithmeticException) {
+        null
     }
 
     private fun formatLinearSideLatex(expr: LinearExpr): String {
@@ -1028,11 +2000,10 @@ object MathEngine {
     }
 
     private fun solveFractionArithmetic(expr: String, onlyPowers: Boolean = false): MathSolution? {
-        val normalized = expr.replace("\\frac", "")
-        val tokenRegex = Regex("""^\s*([+-]?\s*\d+(?:\s*/\s*\d+)?)(\s*[+-]\s*\d+(?:\s*/\s*\d+)?)*\s*$""")
-        if (!tokenRegex.matches(normalized)) return null
+        val normalized = convertLatexFractionsToInline(expr)
+        if (!REGEX_FRAC_ARITH_WHOLE.matches(normalized)) return null
 
-        val termMatches = Regex("""([+-]?)\s*(\d+)(?:\s*/\s*(\d+))?""").findAll(normalized).toList()
+        val termMatches = REGEX_FRAC_ARITH_TERM.findAll(normalized).toList()
         if (termMatches.isEmpty()) return null
 
         data class RawTerm(val sign: Int, val num: Long, val den: Long)
@@ -1057,16 +2028,30 @@ object MathEngine {
             }
         }.joinToString("")
 
-        var commonDen = 1L
-        for (t in terms) {
-            commonDen = lcm(commonDen, t.den)
+        val commonDen: Long
+        val scaledNums: List<Long>
+        val sumNum: Long
+        val finalFrac: Fraction
+        try {
+            var cd = 1L
+            for (t in terms) {
+                cd = lcm(cd, t.den)
+            }
+            commonDen = cd
+            scaledNums = terms.map { t ->
+                Math.multiplyExact(t.sign.toLong(), Math.multiplyExact(t.num, commonDen / t.den))
+            }
+            var acc = 0L
+            for (v in scaledNums) {
+                acc = Math.addExact(acc, v)
+            }
+            sumNum = acc
+            finalFrac = Fraction(sumNum, commonDen)
+        } catch (_: ArithmeticException) {
+            return null
         }
 
-        val scaledNums = terms.map { t -> t.sign * t.num * (commonDen / t.den) }
-        val sumNum = scaledNums.sum()
-
         val rawGcd = if (sumNum == 0L) commonDen else gcd(abs(sumNum), commonDen)
-        val finalFrac = Fraction(sumNum, commonDen)
 
         val steps = mutableListOf<MathStep>()
         val densText = terms.map { it.den }.distinct().joinToString(", ")
@@ -1190,21 +2175,24 @@ object MathEngine {
     }
 
     private fun parsePolyCoefficients(side: String): Triple<Double, Double, Double>? {
-        val clean = side.replace("\\s+".toRegex(), "")
+        val clean = side.replace(REGEX_WS, "")
         if (clean.isEmpty()) return null
-        if (!Regex("""^[+\-0-9.xX^*]+$""").matches(clean)) return null
+        if (!REGEX_POLY_ALLOWED.matches(clean)) return null
 
         val norm = if (clean.startsWith("+") || clean.startsWith("-")) clean else "+$clean"
-        val termRegex = Regex("""([+-])([^+-]+)""")
         var a = 0.0
         var b = 0.0
         var c = 0.0
         var matchedLength = 0
 
-        for (m in termRegex.findAll(norm)) {
+        for (m in REGEX_POLY_TERM.findAll(norm)) {
             matchedLength += m.value.length
             val sign = if (m.groupValues[1] == "-") -1.0 else 1.0
-            val body = m.groupValues[2].lowercase().replace("*", "")
+            val rawBody = m.groupValues[2].lowercase()
+            if (rawBody.contains("*") && !REGEX_POLY_QUAD_TERM.matches(rawBody)) {
+                return null
+            }
+            val body = rawBody.replace("*", "")
             when {
                 body.contains("x^2") -> {
                     val coefStr = body.replace("x^2", "")
@@ -1239,11 +2227,38 @@ object MathEngine {
         return "$spacer$cText$varPart"
     }
 
-    private fun toExactFractionOrDecimal(value: Double): Fraction? {
+    private fun parseLiteralToFraction(token: String): Fraction? {
+        val decMatch = REGEX_LITERAL_DEC.matchEntire(token.trim())
+        if (decMatch != null) {
+            val intPart = decMatch.groupValues[1]
+            val fracPart = decMatch.groupValues[2]
+            val sign = if (intPart.startsWith("-")) -1L else 1L
+            val numStr = intPart.removePrefix("-").removePrefix("+") + fracPart
+            val rawNum = numStr.toLongOrNull()
+            if (rawNum != null) {
+                var den = 1L
+                repeat(fracPart.length) { den *= 10L }
+                return try {
+                    Fraction(sign * rawNum, den)
+                } catch (_: ArithmeticException) {
+                    null
+                }
+            }
+        }
+        val d = token.toDoubleOrNull() ?: return null
+        return toExactFractionOrDecimal(d)
+    }
+
+    internal fun toExactFractionOrDecimal(value: Double): Fraction? {
+        if (!value.isFinite() || abs(value) > 1e9) return null
         for (den in 1L..1000L) {
             val num = (value * den).roundToLong()
             if (abs(value - num.toDouble() / den.toDouble()) < 1e-9) {
-                return Fraction(num, den)
+                return try {
+                    Fraction(num, den)
+                } catch (_: ArithmeticException) {
+                    null
+                }
             }
         }
         return null
@@ -1371,6 +2386,7 @@ object MathEngine {
                 steps = steps,
                 exactResultLatex = "x = ${solFrac?.toLatex() ?: formatDecimal(solVal)}",
                 decimalApproximation = formatDecimal(solVal),
+                fullNumberLatex = solFrac?.toLatex() ?: formatDecimal(solVal),
                 graphSpec = graph
             )
         }
@@ -1437,7 +2453,7 @@ object MathEngine {
 
         if (disc < -1e-9) {
             val realPart = -b / (2.0 * a)
-            val imagPart = sqrt(-disc) / (2.0 * a)
+            val imagPart = abs(sqrt(-disc) / (2.0 * a))
             steps.add(
                 MathStep(
                     stepNumber = 3,
@@ -1487,24 +2503,50 @@ object MathEngine {
             val x2 = (negB - sqrtDisc) / twoA
             val f1 = toExactFractionOrDecimal(x1)
             val f2 = toExactFractionOrDecimal(x2)
+            val isRationalSqrt = !isPerfectSquare &&
+                toExactFractionOrDecimal(sqrtDisc) != null &&
+                f1 != null && f2 != null &&
+                abs(a * f1.toDouble() * f1.toDouble() + b * f1.toDouble() + c) < 1e-8 &&
+                abs(a * f2.toDouble() * f2.toDouble() + b * f2.toDouble() + c) < 1e-8
 
-            if (isPerfectSquare && f1 != null && f2 != null) {
-                val num1 = (negB + sqrtDisc).roundToLong()
-                val num2 = (negB - sqrtDisc).roundToLong()
-                val denLong = twoA.roundToLong()
-                val g1 = if (num1 == 0L) denLong else gcd(abs(num1), abs(denLong))
-                val g2 = if (num2 == 0L) denLong else gcd(abs(num2), abs(denLong))
+            if ((isPerfectSquare || isRationalSqrt) && f1 != null && f2 != null) {
+                val rawNum1 = negB + sqrtDisc
+                val rawNum2 = negB - sqrtDisc
+                val allInts = abs(rawNum1 - rawNum1.roundToLong()) < 1e-9 &&
+                    abs(rawNum2 - rawNum2.roundToLong()) < 1e-9 &&
+                    abs(twoA - twoA.roundToLong()) < 1e-9
 
-                steps.add(
-                    MathStep(
-                        stepNumber = 4,
-                        title = "Calcular y simplificar las dos raíces",
-                        ruleApplied = "Separación de signos y simplificación por MCD",
-                        explanation = "Calculamos x₁ sumando y x₂ restando, simplificando cada fracción hasta su forma irreducible.",
-                        mathLatex = "x_1 = \\frac{$num1}{$denLong} = ${f1.toLatex()},\\qquad x_2 = \\frac{$num2}{$denLong} = ${f2.toLatex()}",
-                        simplificationNote = "Simplificado por MCD ($g1 y $g2 respectivamente)."
+                if (allInts) {
+                    val num1 = rawNum1.roundToLong()
+                    val num2 = rawNum2.roundToLong()
+                    val denLong = twoA.roundToLong()
+                    val g1 = if (num1 == 0L) abs(denLong) else gcd(abs(num1), abs(denLong))
+                    val g2 = if (num2 == 0L) abs(denLong) else gcd(abs(num2), abs(denLong))
+
+                    steps.add(
+                        MathStep(
+                            stepNumber = 4,
+                            title = "Calcular y simplificar las dos raíces",
+                            ruleApplied = "Separación de signos y simplificación por MCD",
+                            explanation = "Calculamos x₁ sumando y x₂ restando, simplificando cada fracción hasta su forma irreducible.",
+                            mathLatex = "x_1 = \\frac{$num1}{$denLong} = ${f1.toLatex()},\\qquad x_2 = \\frac{$num2}{$denLong} = ${f2.toLatex()}",
+                            simplificationNote = "Simplificado por MCD ($g1 y $g2 respectivamente)."
+                        )
                     )
-                )
+                } else {
+                    val n1Str = formatDecimal(rawNum1)
+                    val n2Str = formatDecimal(rawNum2)
+                    val dStr = formatDecimal(twoA)
+                    steps.add(
+                        MathStep(
+                            stepNumber = 4,
+                            title = "Calcular las dos raíces exactas",
+                            ruleApplied = "Separación de signos y reducción racional",
+                            explanation = "Calculamos x₁ sumando y x₂ restando, reduciendo cada cociente a su forma exacta.",
+                            mathLatex = "x_1 = \\frac{$n1Str}{$dStr} = ${f1.toLatex()},\\qquad x_2 = \\frac{$n2Str}{$dStr} = ${f2.toLatex()}"
+                        )
+                    )
+                }
                 exactResultLatex = "x_1 = ${f1.toLatex()},\\quad x_2 = ${f2.toLatex()}"
             } else {
                 val discInt = disc.roundToLong()
@@ -1518,9 +2560,10 @@ object MathEngine {
                     val bInt = negB.roundToLong()
                     val denInt = twoA.roundToLong()
                     val g = gcd(gcd(abs(bInt), abs(outR)), abs(denInt))
-                    val bSim = bInt / g
+                    val signFlip = if (denInt < 0L) -1L else 1L
+                    val bSim = (bInt / g) * signFlip
                     val outSim = outR / g
-                    val denSim = denInt / g
+                    val denSim = abs(denInt / g)
                     val radPart = SymbolicMathSolvers.formatRadicalLatex(outSim, inR)
                     val numExpr = if (bSim == 0L) "\\pm $radPart" else "$bSim \\pm $radPart"
                     if (denSim == 1L) numExpr else "\\frac{$numExpr}{$denSim}"
@@ -1576,127 +2619,188 @@ object MathEngine {
         )
     }
 
-    private fun parseLinear2VarEquation(eq: String): Triple<Double, Double, Double>? {
+    private data class Linear2VarExpr(val cx: Fraction, val cy: Fraction, val constTerm: Fraction) {
+        operator fun plus(other: Linear2VarExpr) =
+            Linear2VarExpr(cx + other.cx, cy + other.cy, constTerm + other.constTerm)
+        operator fun minus(other: Linear2VarExpr) =
+            Linear2VarExpr(cx - other.cx, cy - other.cy, constTerm - other.constTerm)
+        operator fun unaryMinus() = Linear2VarExpr(-cx, -cy, -constTerm)
+        fun scale(f: Fraction) = Linear2VarExpr(cx * f, cy * f, constTerm * f)
+    }
+
+    private class Linear2VarParser(private val tokens: List<String>) {
+        var pos = 0
+
+        fun peek() = tokens.getOrNull(pos)
+
+        fun parseExpr(): Linear2VarExpr? {
+            var left = parseTerm() ?: return null
+            while (peek() == "+" || peek() == "-") {
+                val op = tokens[pos++]
+                val right = parseTerm() ?: return null
+                left = if (op == "+") left + right else left - right
+            }
+            return left
+        }
+
+        private fun parseTerm(): Linear2VarExpr? {
+            var left = parseFactor() ?: return null
+            while (peek() == "*" || peek() == "/") {
+                val op = tokens[pos++]
+                val right = parseFactor() ?: return null
+                if (op == "*") {
+                    left = when {
+                        left.cx.num == 0L && left.cy.num == 0L -> right.scale(left.constTerm)
+                        right.cx.num == 0L && right.cy.num == 0L -> left.scale(right.constTerm)
+                        else -> return null
+                    }
+                } else {
+                    if (right.cx.num != 0L || right.cy.num != 0L || right.constTerm.num == 0L) return null
+                    left = Linear2VarExpr(
+                        left.cx / right.constTerm,
+                        left.cy / right.constTerm,
+                        left.constTerm / right.constTerm
+                    )
+                }
+            }
+            return left
+        }
+
+        private fun parseFactor(): Linear2VarExpr? {
+            val t = peek() ?: return null
+            return when {
+                t == "-" -> {
+                    pos++
+                    parseFactor()?.unaryMinus()
+                }
+                t == "+" -> {
+                    pos++
+                    parseFactor()
+                }
+                t == "(" -> {
+                    pos++
+                    val inner = parseExpr() ?: return null
+                    if (peek() != ")") return null
+                    pos++
+                    inner
+                }
+                t.equals("x", ignoreCase = true) -> {
+                    pos++
+                    Linear2VarExpr(Fraction(1, 1), Fraction(0, 1), Fraction(0, 1))
+                }
+                t.equals("y", ignoreCase = true) -> {
+                    pos++
+                    Linear2VarExpr(Fraction(0, 1), Fraction(1, 1), Fraction(0, 1))
+                }
+                else -> {
+                    val f = parseLiteralToFraction(t) ?: return null
+                    pos++
+                    Linear2VarExpr(Fraction(0, 1), Fraction(0, 1), f)
+                }
+            }
+        }
+    }
+
+    private fun tokenize2VarAlgebra(raw: String): List<String>? {
+        val s = convertLatexFractionsToInline(raw.trim())
+        if (s.isEmpty()) return null
+        val rawTokens = mutableListOf<String>()
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            when {
+                c.isWhitespace() -> i++
+                c.isDigit() || c == '.' -> {
+                    val start = i
+                    i++
+                    while (i < s.length && (s[i].isDigit() || s[i] == '.')) i++
+                    rawTokens.add(s.substring(start, i))
+                }
+                c == 'x' || c == 'X' -> {
+                    rawTokens.add("x")
+                    i++
+                }
+                c == 'y' || c == 'Y' -> {
+                    rawTokens.add("y")
+                    i++
+                }
+                c == '+' || c == '-' || c == '*' || c == '/' || c == '(' || c == ')' -> {
+                    rawTokens.add(c.toString())
+                    i++
+                }
+                else -> return null
+            }
+        }
+        val out = mutableListOf<String>()
+        for (idx in rawTokens.indices) {
+            val cur = rawTokens[idx]
+            if (idx > 0) {
+                val prev = rawTokens[idx - 1]
+                val prevVal = prev == ")" || prev == "x" || prev == "y" || prev.toDoubleOrNull() != null
+                val curVal = cur == "(" || cur == "x" || cur == "y" || cur.toDoubleOrNull() != null
+                if (prevVal && curVal) out.add("*")
+            }
+            out.add(cur)
+        }
+        return out
+    }
+
+    private fun parseLinear2VarEquation(eq: String): Triple<Fraction, Fraction, Fraction>? {
         val sides = eq.split("=")
         if (sides.size != 2) return null
 
-        fun parseSide(side: String): Triple<Double, Double, Double>? {
-            val clean = side.replace("\\s+".toRegex(), "")
-            if (clean.isEmpty() || !Regex("""^[+\-0-9.xyXY*]+$""").matches(clean)) return null
-            val norm = if (clean.startsWith("+") || clean.startsWith("-")) clean else "+$clean"
-            val termRegex = Regex("""([+-])([^+-]+)""")
-            var cx = 0.0
-            var cy = 0.0
-            var c = 0.0
-            var len = 0
-            for (m in termRegex.findAll(norm)) {
-                len += m.value.length
-                val sign = if (m.groupValues[1] == "-") -1.0 else 1.0
-                val body = m.groupValues[2].lowercase().replace("*", "")
-                when {
-                    body.contains("x") && !body.contains("y") -> {
-                        val s = body.replace("x", "")
-                        val v = if (s.isEmpty()) 1.0 else s.toDoubleOrNull() ?: return null
-                        cx += sign * v
-                    }
-                    body.contains("y") && !body.contains("x") -> {
-                        val s = body.replace("y", "")
-                        val v = if (s.isEmpty()) 1.0 else s.toDoubleOrNull() ?: return null
-                        cy += sign * v
-                    }
-                    !body.contains("x") && !body.contains("y") -> {
-                        val v = body.toDoubleOrNull() ?: return null
-                        c += sign * v
-                    }
-                    else -> return null
-                }
-            }
-            if (len != norm.length) return null
-            return Triple(cx, cy, c)
+        fun parseSide(side: String): Linear2VarExpr? {
+            val tokens = tokenize2VarAlgebra(side) ?: return null
+            val parser = Linear2VarParser(tokens)
+            val res = parser.parseExpr() ?: return null
+            return if (parser.pos == tokens.size) res else null
         }
 
         val l = parseSide(sides[0]) ?: return null
         val r = parseSide(sides[1]) ?: return null
-        val a = l.first - r.first
-        val b = l.second - r.second
-        val c = r.third - l.third
+        val a = l.cx - r.cx
+        val b = l.cy - r.cy
+        val c = r.constTerm - l.constTerm
         return Triple(a, b, c)
     }
 
-    private fun solveLinearSystem2x2(eq1: String, eq2: String): MathSolution? {
-        val (a1, b1, c1) = parseLinear2VarEquation(eq1) ?: return null
-        val (a2, b2, c2) = parseLinear2VarEquation(eq2) ?: return null
+    private fun formatStandard2VarLatex(a: Fraction, b: Fraction, c: Fraction): String {
+        val parts = mutableListOf<String>()
+        if (a.num != 0L) parts.add(formatLinearCoeffLatex(a, "x"))
+        if (b.num != 0L) {
+            val bTerm = formatLinearCoeffLatex(if (b.num < 0L) -b else b, "y")
+            if (parts.isEmpty()) {
+                parts.add(if (b.num < 0L) "-$bTerm" else bTerm)
+            } else {
+                parts.add(if (b.num < 0L) " - $bTerm" else " + $bTerm")
+            }
+        }
+        val lhs = if (parts.isEmpty()) "0" else parts.joinToString("")
+        return "$lhs = ${c.toLatex()}"
+    }
 
-        val det = a1 * b2 - a2 * b1
-        if (abs(det) < 1e-9) return null
+    private fun solveLinearSystem2x2(eq1: String, eq2: String): MathSolution? = try {
+        val (a1F, b1F, c1F) = parseLinear2VarEquation(eq1) ?: return null
+        val (a2F, b2F, c2F) = parseLinear2VarEquation(eq2) ?: return null
 
-        val xVal = (c1 * b2 - c2 * b1) / det
-        val yVal = (a1 * c2 - a2 * c1) / det
+        val detF = a1F * b2F - a2F * b1F
+        val a1 = a1F.toDouble()
+        val b1 = b1F.toDouble()
+        val c1 = c1F.toDouble()
+        val a2 = a2F.toDouble()
+        val b2 = b2F.toDouble()
+        val c2 = c2F.toDouble()
 
-        val xFrac = toExactFractionOrDecimal(xVal)
-        val yFrac = toExactFractionOrDecimal(yVal)
-
-        val steps = mutableListOf<MathStep>()
-        steps.add(
-            MathStep(
-                stepNumber = 1,
-                title = "Escribir el sistema en forma estándar",
-                ruleApplied = "Sistema lineal 2×2: ax + by = c",
-                explanation = "Ordenamos ambas ecuaciones con las variables x e y en el miembro izquierdo y las constantes en el derecho.",
-                mathLatex = "\\text{(1) } ${eq1.trim()} \\\\\\ \\text{(2) } ${eq2.trim()}"
-            )
-        )
-
-        val mult1 = b2
-        val mult2 = -b1
-        val combinedACoef = a1 * mult1 + a2 * mult2
-        val combinedConst = c1 * mult1 + c2 * mult2
-
-        steps.add(
-            MathStep(
-                stepNumber = 2,
-                title = "Eliminar la variable y mediante reducción",
-                ruleApplied = "Método de eliminación (suma y resta)",
-                explanation = "Multiplicamos la ecuación (1) por ${formatDecimal(mult1)} y la ecuación (2) por ${formatDecimal(mult2)} y sumamos término a término para eliminar y.",
-                mathLatex = "${formatDecimal(combinedACoef)}x = ${formatDecimal(combinedConst)}"
-            )
-        )
-
-        val xGcd = xFrac?.gcdUsed ?: 1L
-        steps.add(
-            MathStep(
-                stepNumber = 3,
-                title = "Despejar x y simplificar la fracción",
-                ruleApplied = if (xGcd > 1L) "Simplificación por MCD = $xGcd" else "Despeje exacto",
-                explanation = "Dividimos entre ${formatDecimal(combinedACoef)} para obtener x en forma irreducible.",
-                mathLatex = if (xFrac != null) {
-                    "x = \\frac{${formatDecimal(combinedConst)}}{${formatDecimal(combinedACoef)}} = ${xFrac.toLatex()}"
-                } else {
-                    "x = ${formatDecimal(xVal)}"
-                },
-                simplificationNote = if (xGcd > 1L) "Se dividió numerador y denominador entre $xGcd." else null
-            )
-        )
-
-        val yGcd = yFrac?.gcdUsed ?: 1L
-        steps.add(
-            MathStep(
-                stepNumber = 4,
-                title = "Sustituir x en la primera ecuación para hallar y",
-                ruleApplied = "Sustitución regresiva",
-                explanation = "Reemplazamos x = ${xFrac?.toPlain() ?: formatDecimal(xVal)} en la primera ecuación (${eq1.trim()}) para despejar y en su forma exacta irreducible.",
-                mathLatex = "y = ${yFrac?.toLatex() ?: formatDecimal(yVal)}",
-                simplificationNote = if (yGcd > 1L) "Se dividió numerador y denominador entre $yGcd." else null
-            )
-        )
+        val std1Latex = formatStandard2VarLatex(a1F, b1F, c1F)
+        val std2Latex = formatStandard2VarLatex(a2F, b2F, c2F)
 
         val functions = mutableListOf<GraphFunction>()
         if (abs(b1) > 1e-9) {
             functions.add(
                 GraphFunction(
                     expr = "(${formatDecimal(c1)} - (${formatDecimal(a1)})*x) / (${formatDecimal(b1)})",
-                    latex = eq1.trim(),
-                    label = eq1.trim(),
+                    latex = std1Latex,
+                    label = std1Latex,
                     colorHex = "#0284C7"
                 )
             )
@@ -1705,12 +2809,184 @@ object MathEngine {
             functions.add(
                 GraphFunction(
                     expr = "(${formatDecimal(c2)} - (${formatDecimal(a2)})*x) / (${formatDecimal(b2)})",
-                    latex = eq2.trim(),
-                    label = eq2.trim(),
+                    latex = std2Latex,
+                    label = std2Latex,
                     colorHex = "#059669"
                 )
             )
         }
+
+        // Handle singular / degenerate systems (det == 0): parallel vs coincident lines
+        if (detF.num == 0L || abs(detF.toDouble()) < 1e-9) {
+            val eq1ZeroBad = a1F.num == 0L && b1F.num == 0L && c1F.num != 0L
+            val eq2ZeroBad = a2F.num == 0L && b2F.num == 0L && c2F.num != 0L
+            val proportionalConstants = (a1F * c2F == a2F * c1F) && (b1F * c2F == b2F * c1F)
+            val isCoincident = !eq1ZeroBad && !eq2ZeroBad && proportionalConstants
+
+            val steps = listOf(
+                MathStep(
+                    stepNumber = 1,
+                    title = "Escribir el sistema en forma estándar ax + by = c",
+                    ruleApplied = "Normalización de fracciones y paréntesis",
+                    explanation = "Simplificamos paréntesis y fracciones en ambas ecuaciones para comparar sus coeficientes.",
+                    mathLatex = "\\text{(1) } $std1Latex \\\\\\ \\text{(2) } $std2Latex"
+                ),
+                MathStep(
+                    stepNumber = 2,
+                    title = "Calcular el determinante principal (Δ)",
+                    ruleApplied = "Determinante Δ = a₁b₂ − a₂b₁",
+                    explanation = "Calculamos el determinante de la matriz de coeficientes para determinar si las rectas se cortan.",
+                    mathLatex = "\\Delta = (${a1F.toLatex()})(${b2F.toLatex()}) - (${a2F.toLatex()})(${b1F.toLatex()}) = 0"
+                ),
+                MathStep(
+                    stepNumber = 3,
+                    title = "Comprobar la proporcionalidad de los términos independientes",
+                    ruleApplied = "Criterio de Rouché-Frobenius (Δ = 0)",
+                    explanation = if (isCoincident) {
+                        "Todos los coeficientes y las constantes guardan exactamente la misma proporción."
+                    } else {
+                        "Las pendientes coinciden, pero los términos independientes no guardan la misma proporción."
+                    },
+                    mathLatex = if (isCoincident) {
+                        "a_1 c_2 = a_2 c_1 \\land b_1 c_2 = b_2 c_1"
+                    } else {
+                        "\\text{Rectas paralelas con distinta ordenada al origen}"
+                    }
+                ),
+                MathStep(
+                    stepNumber = 4,
+                    title = if (isCoincident) "Identificar rectas coincidentes" else "Identificar rectas paralelas",
+                    ruleApplied = if (isCoincident) "Sistema compatible indeterminado" else "Sistema incompatible",
+                    explanation = if (isCoincident) {
+                        "Ambas ecuaciones representan exactamente la misma recta en el plano cartesiano."
+                    } else {
+                        "Las dos rectas tienen igual pendiente pero nunca se intersectan en ningún punto."
+                    },
+                    mathLatex = if (isCoincident) "0 = 0" else "0 = \\text{cte} \\neq 0"
+                ),
+                MathStep(
+                    stepNumber = 5,
+                    title = "Interpretar gráficamente en el plano",
+                    ruleApplied = if (isCoincident) "Superposición total de rectas" else "Paralelismo sin punto de corte",
+                    explanation = if (isCoincident) {
+                        "Cada punto sobre la recta satisface simultáneamente las dos ecuaciones."
+                    } else {
+                        "En la pestaña Gráfica puedes verificar visualmente ambas rectas paralelas."
+                    },
+                    mathLatex = "\\text{(1) } $std1Latex,\\quad \\text{(2) } $std2Latex"
+                ),
+                MathStep(
+                    stepNumber = 6,
+                    title = "Conclusión del conjunto solución",
+                    ruleApplied = if (isCoincident) "Infinitas soluciones" else "Conjunto solución vacío (∅)",
+                    explanation = if (isCoincident) {
+                        "El sistema admite infinitas soluciones paramétricas."
+                    } else {
+                        "El sistema no tiene solución en ℝ²."
+                    },
+                    mathLatex = if (isCoincident) {
+                        "\\text{Infinitas soluciones (rectas coincidentes)}"
+                    } else {
+                        "\\text{Sin solución (rectas paralelas)}"
+                    }
+                )
+            )
+
+            return MathSolution(
+                id = "sysdeg-${System.currentTimeMillis()}",
+                title = if (isCoincident) {
+                    "Sistema compatible indeterminado"
+                } else {
+                    "Sistema incompatible (sin solución)"
+                },
+                topic = "Álgebra Lineal y Gráficas",
+                problemLatex = "${formatRawPreviewLatex(eq1)} \\\\\\ ${formatRawPreviewLatex(eq2)}",
+                steps = steps,
+                exactResultLatex = if (isCoincident) {
+                    "\\text{Infinitas soluciones (rectas coincidentes)}"
+                } else {
+                    "\\text{Sin solución (rectas paralelas)}"
+                },
+                decimalApproximation = if (isCoincident) {
+                    "Infinitas soluciones (rectas coincidentes)"
+                } else {
+                    "Sin solución (rectas paralelas)"
+                },
+                graphSpec = if (functions.isNotEmpty()) {
+                    GraphSpec(
+                        xRange = -6.0 to 6.0,
+                        yRange = -6.0 to 6.0,
+                        functions = functions,
+                        points = emptyList()
+                    )
+                } else null
+            )
+        }
+
+        val xFrac = (c1F * b2F - c2F * b1F) / detF
+        val yFrac = (a1F * c2F - a2F * c1F) / detF
+        val xVal = xFrac.toDouble()
+        val yVal = yFrac.toDouble()
+
+        val steps = mutableListOf<MathStep>()
+        steps.add(
+            MathStep(
+                stepNumber = 1,
+                title = "Escribir el sistema en forma estándar",
+                ruleApplied = "Sistema lineal 2×2: ax + by = c",
+                explanation = "Desarrollamos paréntesis o fracciones y ordenamos x e y en el miembro izquierdo.",
+                mathLatex = "\\text{(1) } $std1Latex \\\\\\ \\text{(2) } $std2Latex"
+            )
+        )
+
+        val mult1 = b2F
+        val mult2 = -b1F
+        val combinedACoef = a1F * mult1 + a2F * mult2
+        val combinedConst = c1F * mult1 + c2F * mult2
+
+        steps.add(
+            MathStep(
+                stepNumber = 2,
+                title = "Eliminar la variable y mediante reducción",
+                ruleApplied = "Método de eliminación (suma y resta)",
+                explanation = "Multiplicamos la ecuación (1) por ${mult1.toPlain()} y la ecuación (2) por ${mult2.toPlain()} y sumamos término a término para eliminar y.",
+                mathLatex = "${formatLinearCoeffLatex(combinedACoef, "x")} = ${combinedConst.toLatex()}"
+            )
+        )
+
+        val xGcd = xFrac.gcdUsed
+        steps.add(
+            MathStep(
+                stepNumber = 3,
+                title = "Despejar x y simplificar la fracción",
+                ruleApplied = if (xGcd > 1L) "Simplificación por MCD = $xGcd" else "Despeje exacto",
+                explanation = "Dividimos entre ${combinedACoef.toPlain()} para obtener x en forma irreducible.",
+                mathLatex = "x = \\frac{${combinedConst.toLatex()}}{${combinedACoef.toLatex()}} = ${xFrac.toLatex()}",
+                simplificationNote = if (xGcd > 1L) "Se dividió numerador y denominador entre $xGcd." else null
+            )
+        )
+
+        val yGcd = yFrac.gcdUsed
+        val subEqTitle = if (b1F.num == 0L) {
+            "Sustituir x en la segunda ecuación para hallar y"
+        } else {
+            "Sustituir x en la primera ecuación para hallar y"
+        }
+        val subEqDesc = if (b1F.num == 0L) {
+            "la segunda ecuación ($std2Latex)"
+        } else {
+            "la primera ecuación ($std1Latex)"
+        }
+        steps.add(
+            MathStep(
+                stepNumber = 4,
+                title = subEqTitle,
+                ruleApplied = "Sustitución regresiva",
+                explanation = "Reemplazamos x = ${xFrac.toPlain()} en $subEqDesc para despejar y en su forma exacta irreducible.",
+                mathLatex = "y = ${yFrac.toLatex()}",
+                simplificationNote = if (yGcd > 1L) "Se dividió numerador y denominador entre $yGcd." else null
+            )
+        )
 
         val graph = GraphSpec(
             xRange = (xVal - 5.0) to (xVal + 5.0),
@@ -1726,8 +3002,8 @@ object MathEngine {
             )
         )
 
-        val exactResult = "x = ${xFrac?.toLatex() ?: formatDecimal(xVal)},\\quad y = ${yFrac?.toLatex() ?: formatDecimal(yVal)}"
-        val decimalApprox = if (xFrac?.den != 1L || yFrac?.den != 1L) {
+        val exactResult = "x = ${xFrac.toLatex()},\\quad y = ${yFrac.toLatex()}"
+        val decimalApprox = if (xFrac.den != 1L || yFrac.den != 1L) {
             "x ≈ ${formatDecimal(xVal)}, y ≈ ${formatDecimal(yVal)}"
         } else null
 
@@ -1735,11 +3011,13 @@ object MathEngine {
             id = "sys-${System.currentTimeMillis()}",
             title = "Sistema de ecuaciones lineales 2×2",
             topic = "Álgebra Lineal y Gráficas",
-            problemLatex = "${eq1.trim()} \\\\\\ ${eq2.trim()}",
+            problemLatex = "${formatRawPreviewLatex(eq1)} \\\\\\ ${formatRawPreviewLatex(eq2)}",
             steps = steps,
             exactResultLatex = exactResult,
             decimalApproximation = decimalApprox,
             graphSpec = graph
         )
+    } catch (_: ArithmeticException) {
+        null
     }
 }

@@ -25,11 +25,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
@@ -37,6 +42,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
@@ -48,6 +54,13 @@ import com.example.model.MathOperatorCatalog
 import com.example.model.MathOperatorDef
 import com.example.ui.theme.IbmPlexMonoFontFamily
 import com.example.ui.theme.LocalMathStepColors
+
+private fun fontFamilyForMathText(text: String): FontFamily {
+    val needsFallback = text.any { ch ->
+        ch.code > 0x7E && ch !in "²³×÷−±°"
+    }
+    return if (needsFallback) FontFamily.SansSerif else IbmPlexMonoFontFamily
+}
 
 sealed interface MathNode {
     data class Sequence(val items: List<MathNode>) : MathNode
@@ -74,22 +87,56 @@ fun MathFormulaView(
     centerAlign: Boolean = true,
     onOperatorClick: ((MathOperatorDef) -> Unit)? = null
 ) {
-    val lines = remember(latex) {
-        parseLatexLines(latex)
-    }
+    val isInspection = LocalInspectionMode.current
+    val katexAvailable = remember { !isInspection && KatexAssetLoader.isKatexAvailable() }
+    val useNativeInteractive = (tutorialMode && onOperatorClick != null) || !katexAvailable
 
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        horizontalAlignment = if (centerAlign) Alignment.CenterHorizontally else Alignment.Start,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        lines.forEach { lineNode ->
-            RenderTopLevelMathNode(
-                node = lineNode,
+    if (useNativeInteractive) {
+        val lines = remember(latex) { parseLatexLines(latex) }
+        Column(
+            modifier = modifier.fillMaxWidth(),
+            horizontalAlignment = if (centerAlign) Alignment.CenterHorizontally else Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            lines.forEach { lineNode ->
+                RenderTopLevelMathNode(
+                    node = lineNode,
+                    fontSize = fontSize,
+                    tutorialMode = tutorialMode,
+                    centerAlign = centerAlign,
+                    onOperatorClick = onOperatorClick
+                )
+            }
+        }
+    } else {
+        var katexReady by remember(latex) { mutableStateOf(false) }
+        Box(modifier = modifier.fillMaxWidth()) {
+            if (!katexReady) {
+                val fallbackLines = remember(latex) { parseLatexLines(latex) }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = if (centerAlign) Alignment.CenterHorizontally else Alignment.Start,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    fallbackLines.forEach { lineNode ->
+                        RenderTopLevelMathNode(
+                            node = lineNode,
+                            fontSize = fontSize,
+                            tutorialMode = false,
+                            centerAlign = centerAlign,
+                            onOperatorClick = null
+                        )
+                    }
+                }
+            }
+            KaTeXFormulaView(
+                latex = latex,
                 fontSize = fontSize,
-                tutorialMode = tutorialMode,
                 centerAlign = centerAlign,
-                onOperatorClick = onOperatorClick
+                onReady = { katexReady = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (katexReady) 1f else 0f)
             )
         }
     }
@@ -216,7 +263,7 @@ private fun RenderMathNode(
                 Text(
                     text = node.text,
                     color = textColor,
-                    fontFamily = IbmPlexMonoFontFamily,
+                    fontFamily = fontFamilyForMathText(node.text),
                     fontSize = fontSize,
                     fontStyle = if (node.isItalicVar) FontStyle.Italic else FontStyle.Normal,
                     fontWeight = FontWeight.Medium
@@ -239,7 +286,7 @@ private fun RenderMathNode(
                 Text(
                     text = if (isUnaryOperator) node.display else " ${node.display} ",
                     color = textColor,
-                    fontFamily = IbmPlexMonoFontFamily,
+                    fontFamily = fontFamilyForMathText(node.display),
                     fontSize = fontSize,
                     fontWeight = FontWeight.Medium
                 )
@@ -329,6 +376,9 @@ private fun RenderMathNode(
 
         is MathNode.Sqrt -> {
             val sqrtDef = MathOperatorCatalog.lookup("sqrt")
+            val isEmptyInner = (node.inner is MathNode.TextRun && node.inner.text.isBlank()) ||
+                (node.inner is MathNode.Sequence && node.inner.items.isEmpty())
+            val effectiveInner = if (isEmptyInner) MathNode.TextRun("□") else node.inner
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (node.index != null) {
                     Box(
@@ -355,21 +405,25 @@ private fun RenderMathNode(
                     Text(
                         text = "√",
                         color = textColor,
-                        fontFamily = IbmPlexMonoFontFamily,
-                        fontSize = (fontSize.value * 1.1f).sp,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = (fontSize.value * 1.15f).sp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
-                Column(modifier = Modifier.width(IntrinsicSize.Max)) {
+                Column(
+                    modifier = Modifier
+                        .width(IntrinsicSize.Max)
+                        .widthIn(min = 20.dp)
+                ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(1.5.dp)
                             .background(if (tutorialMode) primaryColor else textColor)
                     )
-                    Box(modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)) {
+                    Box(modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)) {
                         RenderMathNode(
-                            node = node.inner,
+                            node = effectiveInner,
                             fontSize = fontSize,
                             tutorialMode = tutorialMode,
                             onOperatorClick = onOperatorClick
@@ -572,12 +626,18 @@ private fun TappableOperatorBadge(
         Text(
             text = display,
             color = primary,
-            fontFamily = IbmPlexMonoFontFamily,
+            fontFamily = fontFamilyForMathText(display),
             fontSize = fontSize,
             fontWeight = FontWeight.SemiBold
         )
     }
 }
+
+private val REGEX_INLINE_DOLLAR = Regex("""(?<!\\)\$""")
+private val REGEX_LATEX_LINEBREAK = Regex("""\\\\+""")
+private val REGEX_SIMPLE_FRAC = Regex("""\\(?:d|t)?frac\{([^{}]+)\}\{([^{}]+)\}""")
+private val REGEX_SIMPLE_SQRT = Regex("""\\sqrt\{([^{}]+)\}""")
+private val REGEX_SIMPLE_CMD = Regex("""\\(?:text|mathrm|mathbf|operatorname)\{([^{}]+)\}""")
 
 fun normalizeLatexForDisplay(rawLatex: String): String {
     var s = rawLatex.trim()
@@ -599,7 +659,7 @@ fun normalizeLatexForDisplay(rawLatex: String): String {
 
     // Strip any inline $ delimiters Gemini might leave inside mathLatex strings
     s = s.replace("$$", " ")
-        .replace(Regex("""(?<!\\)\$"""), "")
+        .replace(REGEX_INLINE_DOLLAR, "")
         .replace("\\(", "")
         .replace("\\)", "")
         .replace("\\[", "")
@@ -630,7 +690,7 @@ private fun parseLatexLines(rawLatex: String): List<MathNode> {
         return listOf(LatexParser(cleaned).parseSequence())
     }
 
-    val rawLines = cleaned.split(Regex("""\\\\+"""))
+    val rawLines = cleaned.split(REGEX_LATEX_LINEBREAK)
         .map { it.trim() }
         .filter { it.isNotEmpty() }
     return rawLines.map { LatexParser(it).parseSequence() }
@@ -796,14 +856,24 @@ private class LatexParser(private val src: String) {
                 i++
                 MathNode.Operator("⇒", "⇒")
             }
-            ch == '√' -> {
+            ch == '√' || ch == '∛' -> {
+                val isCube = ch == '∛'
+                val idxNode = if (isCube) MathNode.TextRun("3") else null
                 i++
+                while (i < src.length && src[i].isWhitespace()) i++
                 if (i < src.length && src[i] == '(') {
                     i++
                     val inner = parseSequence(stopChar = ')')
-                    MathNode.Sqrt(inner)
+                    val isEmpty = (inner is MathNode.Sequence && inner.items.isEmpty()) ||
+                        (inner is MathNode.TextRun && inner.text.isBlank())
+                    MathNode.Sqrt(if (isEmpty) MathNode.TextRun("□") else inner, index = idxNode)
+                } else if (i < src.length && (src[i].isDigit() || src[i].isLetter())) {
+                    val start = i
+                    while (i < src.length && (src[i].isDigit() || src[i] == '.')) i++
+                    if (i == start && src[i].isLetter()) i++
+                    MathNode.Sqrt(MathNode.TextRun(src.substring(start, i)), index = idxNode)
                 } else {
-                    MathNode.Operator("√", "√")
+                    MathNode.Sqrt(MathNode.TextRun("□"), index = idxNode)
                 }
             }
             ch.isDigit() -> {
@@ -865,8 +935,10 @@ private class LatexParser(private val src: String) {
             }
             "sqrt" -> {
                 val optIdx = parseBracketOptionalRaw()?.let { LatexParser(it).parseSequence() }
-                val inner = parseGroupOrSingle() ?: MathNode.TextRun("")
-                MathNode.Sqrt(inner = inner, index = optIdx)
+                val rawInner = parseGroupOrSingle() ?: MathNode.TextRun("□")
+                val isEmpty = (rawInner is MathNode.Sequence && rawInner.items.isEmpty()) ||
+                    (rawInner is MathNode.TextRun && rawInner.text.isBlank())
+                MathNode.Sqrt(inner = if (isEmpty) MathNode.TextRun("□") else rawInner, index = optIdx)
             }
             "boxed" -> {
                 val inner = parseGroupOrSingle() ?: MathNode.TextRun("")
@@ -1021,7 +1093,7 @@ private class LatexParser(private val src: String) {
             raw
         }
 
-        val rawRows = body.split(Regex("""\\\\+""")).map { it.trim() }.filter { it.isNotEmpty() }
+        val rawRows = body.split(REGEX_LATEX_LINEBREAK).map { it.trim() }.filter { it.isNotEmpty() }
         return when (envName) {
             "cases" -> {
                 val rows = rawRows.map { row ->
@@ -1239,12 +1311,11 @@ private fun AnnotatedString.Builder.appendInlineLatexSpan(
 private fun convertSimpleLatexTokens(input: String): String {
     var s = input
     // Convert \frac{a}{b} -> (a/b) or a/b
-    val fracRegex = Regex("""\\(?:d|t)?frac\{([^{}]+)\}\{([^{}]+)\}""")
     repeat(3) {
-        s = s.replace(fracRegex) { m -> "${m.groupValues[1]}/${m.groupValues[2]}" }
+        s = s.replace(REGEX_SIMPLE_FRAC) { m -> "${m.groupValues[1]}/${m.groupValues[2]}" }
     }
-    s = s.replace(Regex("""\\sqrt\{([^{}]+)\}""")) { m -> "√(${m.groupValues[1]})" }
-    s = s.replace(Regex("""\\(?:text|mathrm|mathbf|operatorname)\{([^{}]+)\}""")) { m -> m.groupValues[1] }
+    s = s.replace(REGEX_SIMPLE_SQRT) { m -> "√(${m.groupValues[1]})" }
+    s = s.replace(REGEX_SIMPLE_CMD) { m -> m.groupValues[1] }
     return s
         .replace("\\left", "")
         .replace("\\right", "")

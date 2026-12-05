@@ -1,5 +1,6 @@
 package com.example.math
 
+import com.example.model.AngleUnit
 import com.example.model.MathSolution
 import com.example.model.MathStep
 import kotlin.math.abs
@@ -14,10 +15,34 @@ import kotlin.math.tan
 
 object SymbolicMathSolvers {
 
+    private val POW_FAC_REQ_REGEX = Regex(
+        """^(?:(?:en\s+)?potencia\s+de\s+(\d+)|(\d+)\s+(?:como|en)\s+potencia)$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val FRAC_POW_REGEX = Regex("""^\(\s*([+-]?\d+)\s*/\s*(\d+)\s*\)\s*\^\s*\(?([+-]?\d+)\)?$""")
+    private val WS_REGEX = Regex("""\s+""")
+    private val RAIZ_CUAD_REGEX = Regex("""ra[ií]z\s+cuadrada\s+de\s+""", RegexOption.IGNORE_CASE)
+    private val RAIZ_CUB_REGEX = Regex("""ra[ií]z\s+c[uú]bica\s+de\s+""", RegexOption.IGNORE_CASE)
+    private val FRAC_EXP_ROOT_REGEX = Regex("""^(\d+)\s*\^\s*\(\s*1\s*/\s*(\d+)\s*\)$""")
+    private val NTH_ROOT_REGEX = Regex("""^sqrt\s*\[\s*(\d+)\s*\]\s*\(\s*(\d+)\s*\)$""", RegexOption.IGNORE_CASE)
+    private val CBRT_REGEX = Regex("""^cbrt\s*\(\s*(\d+)\s*\)$""", RegexOption.IGNORE_CASE)
+    private val FRAC_SQRT_REGEX = Regex("""^sqrt\s*\(\s*(\d+)\s*/\s*(\d+)\s*\)$""", RegexOption.IGNORE_CASE)
+    private val RAD_TERM_REGEX = Regex("""([+-]?)\s*(?:(\d+)\s*\*?\s*)?sqrt\s*\(?\s*(\d+)\s*\)?""", RegexOption.IGNORE_CASE)
+    private val WORD_PI_REGEX = Regex("""\bpi\b""", RegexOption.IGNORE_CASE)
+    private val WORD_E_REGEX = Regex("""\be\b""")
+    private val LN_E_REGEX = Regex("""^ln\s*\(\s*e\s*(?:\^\s*([+-]?\d+))?\s*\)$""", RegexOption.IGNORE_CASE)
+    private val LOG_GEN_REGEX = Regex(
+        """^(?:(ln)|(log)(?:_?(\d+))?)\s*\(\s*(\d+(?:\.\d+)?)\s*\)$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val NOTABLE_TRIG_REGEX = Regex("""^(sin|sen|cos|tan)\s*\(\s*([^)]+)\s*\)$""", RegexOption.IGNORE_CASE)
+    private val FACTORIAL_REGEX = Regex("""^(\d+)\s*!$""")
+
     fun solve(
         input: String,
         preferSymbolicForm: Boolean,
-        onlyPowers: Boolean = false
+        onlyPowers: Boolean = false,
+        angleUnit: AngleUnit? = null
     ): MathSolution? {
         // 1. Explicit power factorization request: "potencia de 49", "49 en potencia"
         solvePowerFactorizationRequest(input, preferSymbolicForm, onlyPowers)?.let { return it }
@@ -26,7 +51,7 @@ object SymbolicMathSolvers {
         solveFactorialExpression(input, preferSymbolicForm, onlyPowers)?.let { return it }
 
         // 3. Notable trigonometry (e.g., "sin(30)", "cos(pi/6)", "tan(60)")
-        solveNotableTrigExpression(input, preferSymbolicForm, onlyPowers)?.let { return it }
+        solveNotableTrigExpression(input, preferSymbolicForm, onlyPowers, angleUnit)?.let { return it }
 
         // 4. Logarithms (e.g., "log2(8)", "log(1000)", "ln(e^3)", "ln(10)", "log(50)")
         solveLogarithmExpression(input, preferSymbolicForm, onlyPowers)?.let { return it }
@@ -60,7 +85,8 @@ object SymbolicMathSolvers {
     }
 
     fun simplifyNthRoot(n: Long, index: Int): Pair<Long, Long> {
-        if (n <= 0L || index < 2) return 1L to n
+        if (n == 0L) return 0L to 0L
+        if (n < 0L || index < 2) return 1L to n
         var outside = 1L
         var inside = n
         var factor = 2L
@@ -77,6 +103,7 @@ object SymbolicMathSolvers {
     }
 
     fun formatRadicalLatex(outside: Long, inside: Long, index: Int = 2): String {
+        if (outside == 0L || inside == 0L) return "0"
         if (inside == 1L) return outside.toString()
         val rootPrefix = if (index == 2) "\\sqrt{$inside}" else "\\sqrt[$index]{$inside}"
         return when (outside) {
@@ -182,10 +209,7 @@ object SymbolicMathSolvers {
         preferSymbolic: Boolean,
         onlyPowers: Boolean = false
     ): MathSolution? {
-        val m = Regex(
-            """^(?:(?:en\s+)?potencia\s+de\s+(\d+)|(\d+)\s+(?:como|en)\s+potencia)$""",
-            RegexOption.IGNORE_CASE
-        ).matchEntire(input.trim()) ?: return null
+        val m = POW_FAC_REQ_REGEX.matchEntire(input.trim()) ?: return null
         val n = (m.groupValues[1].ifEmpty { m.groupValues[2] }).toLongOrNull() ?: return null
         val perfect = factorizePerfectPower(n) ?: return null
         val (base, exp) = perfect
@@ -282,13 +306,13 @@ object SymbolicMathSolvers {
         ) return null
 
         // Case A: Power of a fraction: (a/b)^k
-        val fracPowMatch = Regex("""^\(\s*([+-]?\d+)\s*/\s*(\d+)\s*\)\s*\^\s*\(?([+-]?\d+)\)?$""")
+        val fracPowMatch = FRAC_POW_REGEX
             .matchEntire(cleaned)
         if (fracPowMatch != null) {
             val n = fracPowMatch.groupValues[1].toLongOrNull() ?: return null
             val d = fracPowMatch.groupValues[2].toLongOrNull() ?: return null
             val e = fracPowMatch.groupValues[3].toIntOrNull() ?: return null
-            if (d == 0L || abs(e) > 10) return null
+            if (d == 0L || abs(e) > 10 || (n == 0L && e < 0)) return null
             val frac = MathEngine.Fraction(n, d)
             val result = frac.pow(e)
             val powerForm = if (e < 0) {
@@ -409,7 +433,7 @@ object SymbolicMathSolvers {
             val base = factors[0].baseNum
             val signedExps = factors.map { if (it.isDivisor) -it.exp else it.exp }
             val netExp = signedExps.sum()
-            if (abs(netExp) > 18) return null
+            if (abs(netExp) > 18 || (base == 0L && netExp < 0)) return null
 
             val expExprLatex = signedExps.mapIndexed { idx, e ->
                 when {
@@ -541,7 +565,11 @@ object SymbolicMathSolvers {
 
         if (samePositiveExp) {
             val commonExp = factors[0].exp
-            val combinedBase = factors.fold(1L) { acc, f -> acc * f.baseNum }
+            val combinedBase = try {
+                factors.fold(1L) { acc, f -> Math.multiplyExact(acc, f.baseNum) }
+            } catch (_: ArithmeticException) {
+                return null
+            }
             val numericVal = powLong(combinedBase, commonExp) ?: return null
             val inputLatex = factors.joinToString(" \\times ") { "${it.baseNum}^{${it.exp}}" }
             val basesMult = factors.joinToString(" \\times ") { it.baseNum.toString() }
@@ -645,7 +673,7 @@ object SymbolicMathSolvers {
     }
 
     private fun parsePowerChain(raw: String): List<PowerFactor>? {
-        val s = raw.replace("\\s+".toRegex(), "")
+        val s = raw.replace(WS_REGEX, "")
         if (s.isEmpty()) return null
         val factors = mutableListOf<PowerFactor>()
         var i = 0
@@ -722,8 +750,8 @@ object SymbolicMathSolvers {
     ): MathSolution? {
         val norm = input.trim()
             .replace("√", "sqrt")
-            .replace(Regex("""ra[ií]z\s+cuadrada\s+de\s+""", RegexOption.IGNORE_CASE), "sqrt(")
-            .replace(Regex("""ra[ií]z\s+c[uú]bica\s+de\s+""", RegexOption.IGNORE_CASE), "cbrt(")
+            .replace(RAIZ_CUAD_REGEX, "sqrt(")
+            .replace(RAIZ_CUB_REGEX, "cbrt(")
             .let { str ->
                 if (str.startsWith("sqrt(") && !str.endsWith(")")) "$str)"
                 else if (str.startsWith("cbrt(") && !str.endsWith(")")) "$str)"
@@ -731,7 +759,7 @@ object SymbolicMathSolvers {
             }
 
         // Case A: Fractional power root like 27^(1/3) or 50^(1/2)
-        val fracExpMatch = Regex("""^(\d+)\s*\^\s*\(\s*1\s*/\s*(\d+)\s*\)$""").matchEntire(norm.replace(" ", ""))
+        val fracExpMatch = FRAC_EXP_ROOT_REGEX.matchEntire(norm.replace(" ", ""))
         if (fracExpMatch != null) {
             val rad = fracExpMatch.groupValues[1].toLongOrNull() ?: return null
             val idx = fracExpMatch.groupValues[2].toIntOrNull() ?: return null
@@ -741,7 +769,7 @@ object SymbolicMathSolvers {
         }
 
         // Case B: Nth root sqrt[n](rad) or cbrt(rad)
-        val nthMatch = Regex("""^sqrt\s*\[\s*(\d+)\s*\]\s*\(\s*(\d+)\s*\)$""", RegexOption.IGNORE_CASE)
+        val nthMatch = NTH_ROOT_REGEX
             .matchEntire(norm)
         if (nthMatch != null) {
             val idx = nthMatch.groupValues[1].toIntOrNull() ?: return null
@@ -750,14 +778,14 @@ object SymbolicMathSolvers {
                 return buildSingleRootSolution(rad, idx, 1L, preferSymbolic, onlyPowers)
             }
         }
-        val cbrtMatch = Regex("""^cbrt\s*\(\s*(\d+)\s*\)$""", RegexOption.IGNORE_CASE).matchEntire(norm)
+        val cbrtMatch = CBRT_REGEX.matchEntire(norm)
         if (cbrtMatch != null) {
             val rad = cbrtMatch.groupValues[1].toLongOrNull() ?: return null
             return buildSingleRootSolution(rad, 3, 1L, preferSymbolic, onlyPowers)
         }
 
         // Case C: Fraction under square root sqrt(9/16)
-        val fracSqrtMatch = Regex("""^sqrt\s*\(\s*(\d+)\s*/\s*(\d+)\s*\)$""", RegexOption.IGNORE_CASE)
+        val fracSqrtMatch = FRAC_SQRT_REGEX
             .matchEntire(norm)
         if (fracSqrtMatch != null) {
             val num = fracSqrtMatch.groupValues[1].toLongOrNull() ?: return null
@@ -772,11 +800,15 @@ object SymbolicMathSolvers {
             val totalNumCoef = outN * extraOut
             val totalDen = outD * inD
             val coefFrac = MathEngine.Fraction(totalNumCoef, totalDen)
-            val exactLatex = if (finalIn == 1L) {
-                coefFrac.toLatex()
-            } else {
-                val numPart = if (coefFrac.num == 1L) "\\sqrt{$finalIn}" else "${coefFrac.num}\\sqrt{$finalIn}"
-                if (coefFrac.den == 1L) numPart else "\\frac{$numPart}{${coefFrac.den}}"
+            val isZeroFrac = frac.num == 0L
+            val isExactRational = isZeroFrac || finalIn == 1L
+            val exactLatex = when {
+                isZeroFrac -> "0"
+                finalIn == 1L -> coefFrac.toLatex()
+                else -> {
+                    val numPart = if (coefFrac.num == 1L) "\\sqrt{$finalIn}" else "${coefFrac.num}\\sqrt{$finalIn}"
+                    if (coefFrac.den == 1L) numPart else "\\frac{$numPart}{${coefFrac.den}}"
+                }
             }
             val numericVal = sqrt(num.toDouble() / den.toDouble())
             val numericStr = MathEngine.formatDecimal(numericVal)
@@ -815,7 +847,7 @@ object SymbolicMathSolvers {
                     mathLatex = "\\frac{${formatRadicalLatex(outN, inN)}}{${formatRadicalLatex(outD, inD)}} = $exactLatex"
                 )
             )
-            val powEquiv = if (finalIn == 1L) toPowerFormLatex(coefFrac, forceSinglePrimeExp = onlyPowers) else null
+            val powEquiv = if (isExactRational) toPowerFormLatex(coefFrac, forceSinglePrimeExp = onlyPowers) else null
             val symbolicOrPow = powEquiv ?: exactLatex
             if (onlyPowers) {
                 steps.add(
@@ -834,12 +866,12 @@ object SymbolicMathSolvers {
                         title = "Operación intermedia: equivalencia numérica decimal",
                         ruleApplied = "Evaluación decimal del radical exacto",
                         explanation = "Calculamos el valor decimal completo que representa la forma radical exacta.",
-                        mathLatex = "$exactLatex ${if (finalIn != 1L) "\\approx" else "="} $numericStr"
+                        mathLatex = "$exactLatex ${if (!isExactRational) "\\approx" else "="} $numericStr"
                     )
                 )
             }
             val showSym = onlyPowers || preferSymbolic
-            val fullDisplay = if (finalIn == 1L) coefFrac.toLatex() else numericStr
+            val fullDisplay = if (isExactRational) coefFrac.toLatex() else numericStr
             return MathSolution(
                 id = "sqrtfrac-${System.currentTimeMillis()}",
                 title = "Simplificación exacta de raíz fraccionaria",
@@ -848,17 +880,16 @@ object SymbolicMathSolvers {
                 steps = steps,
                 exactResultLatex = if (onlyPowers) symbolicOrPow else if (showSym) exactLatex else fullDisplay,
                 decimalApproximation = if (onlyPowers) null else numericStr,
-                representedValue = if (onlyPowers) null else if (showSym && finalIn != 1L) numericStr else null,
+                representedValue = if (onlyPowers) null else if (showSym && !isExactRational) numericStr else null,
                 fullNumberLatex = if (onlyPowers) null else fullDisplay,
-                powerFormLatex = if (finalIn == 1L) powEquiv else exactLatex,
+                powerFormLatex = if (isExactRational) powEquiv else exactLatex,
                 isOnlyPowersResult = onlyPowers
             )
         }
 
         // Case D: Sum / difference of square roots like "sqrt(12) + sqrt(27)" or "3*sqrt(8) - sqrt(2)"
-        val termRegex = Regex("""([+-]?)\s*(?:(\d+)\s*\*?\s*)?sqrt\s*\(?\s*(\d+)\s*\)?""", RegexOption.IGNORE_CASE)
-        val compact = norm.replace("\\s+".toRegex(), "")
-        val matches = termRegex.findAll(compact).toList()
+        val compact = norm.replace(WS_REGEX, "")
+        val matches = RAD_TERM_REGEX.findAll(compact).toList()
         if (matches.isEmpty()) return null
         val consumedLength = matches.sumOf { it.value.length }
         if (consumedLength != compact.length) return null
@@ -944,13 +975,17 @@ object SymbolicMathSolvers {
             "$sign$cStr\\sqrt{$insideExpr}"
         }.joinToString("")
 
-        val groupedCoeffsLatex = combinedParts.joinToString(" + ") { (rad, _) ->
+        val groupedCoeffsLatex = groupedByRad.entries.joinToString(" + ") { (rad, _) ->
             val termsWithRad = parsedTerms.filter { it.baseRad == rad }
             val sumStr = termsWithRad.mapIndexed { i, it ->
                 val v = it.outFactor
                 if (i == 0) v.toString() else if (v < 0) " - ${abs(v)}" else " + $v"
             }.joinToString("")
-            if (rad == 1L) "($sumStr)" else "($sumStr)\\sqrt{$rad}"
+            when {
+                rad == 0L -> "0"
+                rad == 1L -> "($sumStr)"
+                else -> "($sumStr)\\sqrt{$rad}"
+            }
         }
 
         val steps = mutableListOf(
@@ -1072,7 +1107,17 @@ object SymbolicMathSolvers {
             )
         )
 
-        if (outFactor > 1L) {
+        if (radicand == 0L) {
+            steps.add(
+                MathStep(
+                    stepNumber = steps.size + 1,
+                    title = "Evaluar la raíz de cero",
+                    ruleApplied = "Propiedad ⁿ√0 = 0",
+                    explanation = "Toda raíz de índice positivo de 0 es exactamente 0.",
+                    mathLatex = "$baseRadLatex = 0"
+                )
+            )
+        } else if (outFactor > 1L) {
             val powFactor = powLong(outFactor, index) ?: radicand
             val multPrefix = if (multiplier != 1L) "$multiplier" else ""
             val productInside = if (inFactor == 1L) "$powFactor" else "$powFactor \\times $inFactor"
@@ -1199,32 +1244,41 @@ object SymbolicMathSolvers {
         onlyPowers: Boolean = false
     ): MathSolution? {
         val norm = input.trim().replace("π", "pi")
+        val hasPi = WORD_PI_REGEX.containsMatchIn(norm)
+        val hasE = WORD_E_REGEX.containsMatchIn(norm)
         val symName = when {
-            Regex("""\bpi\b""", RegexOption.IGNORE_CASE).containsMatchIn(norm) &&
-                !Regex("""\be\b""").containsMatchIn(norm) -> "pi"
-            Regex("""\be\b""").containsMatchIn(norm) &&
-                !Regex("""\bpi\b""", RegexOption.IGNORE_CASE).containsMatchIn(norm) -> "e"
+            hasPi && !hasE -> "pi"
+            hasE && !hasPi -> "e"
             else -> return null
         }
 
         // Reject equations or other variables
         if (norm.contains("=") || norm.contains("<") || norm.contains(">")) return null
-        val withoutConst = norm.replace(Regex("""\bpi\b""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\be\b"""), "")
+        val targetConstRegex = if (symName == "pi") WORD_PI_REGEX else WORD_E_REGEX
+        val withoutConst = norm.replace(targetConstRegex, "")
         if (withoutConst.any { it.isLetter() }) return null
 
         val constDisplay = if (symName == "pi") "\\pi" else "e"
         val constVal = if (symName == "pi") Math.PI else Math.E
 
-        // Parse simple sum/difference of k * const (e.g., "3*pi + 5*pi" or "pi/2 + pi/3" or "2*pi*5" or "pi*3^2")
-        val compiled = MathEval.compileMathExpression(
-            norm.replace(Regex("""\bpi\b""", RegexOption.IGNORE_CASE), "(${Math.PI})")
-                .replace(Regex("""\be\b"""), "(${Math.E})")
+        // Verify the expression is strictly linear-homogeneous in the constant (k * const)
+        // so nonlinear expressions like pi^2, sqrt(pi), ln(pi), 1/pi, or pi + 1 are rejected.
+        val fnAtConst = MathEval.compileMathExpression(
+            norm.replace(targetConstRegex, "($constVal)")
+        ) ?: return null
+        val fnAt1 = MathEval.compileMathExpression(
+            norm.replace(targetConstRegex, "(1.0)")
+        ) ?: return null
+        val fnAt2 = MathEval.compileMathExpression(
+            norm.replace(targetConstRegex, "(2.0)")
         ) ?: return null
 
-        val totalNumeric = compiled(0.0)
-        if (!totalNumeric.isFinite()) return null
-        val ratio = totalNumeric / constVal
+        val totalNumeric = fnAtConst(0.0)
+        val valAt1 = fnAt1(0.0)
+        val valAt2 = fnAt2(0.0)
+        if (!totalNumeric.isFinite() || !valAt1.isFinite() || !valAt2.isFinite()) return null
+        if (abs(valAt2 - 2.0 * valAt1) > 1e-8 || abs(totalNumeric - valAt1 * constVal) > 1e-8) return null
+        val ratio = valAt1
 
         // Find exact rational multiple of the constant
         val ratioFrac = toExactFraction(ratio) ?: return null
@@ -1311,7 +1365,7 @@ object SymbolicMathSolvers {
         onlyPowers: Boolean = false
     ): MathSolution? {
         val s = input.trim()
-        val lnMatch = Regex("""^ln\s*\(\s*e\s*(?:\^\s*([+-]?\d+))?\s*\)$""", RegexOption.IGNORE_CASE).matchEntire(s.replace(" ", ""))
+        val lnMatch = LN_E_REGEX.matchEntire(s.replace(" ", ""))
         if (lnMatch != null) {
             val exp = lnMatch.groupValues[1].ifEmpty { "1" }.toIntOrNull() ?: return null
             val steps = listOf(
@@ -1355,10 +1409,7 @@ object SymbolicMathSolvers {
             )
         }
 
-        val logMatch = Regex(
-            """^(?:(ln)|(log)(?:_?(\d+))?)\s*\(\s*(\d+(?:\.\d+)?)\s*\)$""",
-            RegexOption.IGNORE_CASE
-        ).matchEntire(s.replace(" ", "")) ?: return null
+        val logMatch = LOG_GEN_REGEX.matchEntire(s.replace(" ", "")) ?: return null
 
         val isLn = logMatch.groupValues[1].isNotEmpty()
         val baseInt = if (isLn) null else (logMatch.groupValues[3].ifEmpty { "10" }.toIntOrNull() ?: return null)
@@ -1515,9 +1566,10 @@ object SymbolicMathSolvers {
     private fun solveNotableTrigExpression(
         input: String,
         preferSymbolic: Boolean,
-        onlyPowers: Boolean = false
+        onlyPowers: Boolean = false,
+        angleUnit: AngleUnit? = null
     ): MathSolution? {
-        val m = Regex("""^(sin|sen|cos|tan)\s*\(\s*([^)]+)\s*\)$""", RegexOption.IGNORE_CASE)
+        val m = NOTABLE_TRIG_REGEX
             .matchEntire(input.trim()) ?: return null
         val fnRaw = m.groupValues[1].lowercase()
         val fnLatex = when (fnRaw) {
@@ -1526,14 +1578,22 @@ object SymbolicMathSolvers {
             else -> "\\tan"
         }
         val argStr = m.groupValues[2].trim().replace("π", "pi")
-        val isRadians = argStr.contains("pi", ignoreCase = true)
+        val hasPi = argStr.contains("pi", ignoreCase = true)
+        val hasDegSymbol = argStr.contains("°")
+        if (angleUnit == AngleUnit.RAD && !hasPi && !hasDegSymbol) {
+            return null
+        }
+        val isRadians = hasPi && !hasDegSymbol
 
         val deg: Int = if (isRadians) {
             val compiled = MathEval.compileMathExpression(
                 argStr.replace("pi", "(${Math.PI})", ignoreCase = true)
             ) ?: return null
             val rad = compiled(0.0)
-            ((rad * 180.0 / Math.PI)).roundToLong().toInt()
+            if (!rad.isFinite()) return null
+            val degDouble = rad * 180.0 / Math.PI
+            if (!degDouble.isFinite() || abs(degDouble - degDouble.roundToLong()) > 1e-6) return null
+            degDouble.roundToLong().toInt()
         } else {
             val d = argStr.replace("°", "").toDoubleOrNull() ?: return null
             if (abs(d - d.roundToLong()) > 1e-6) return null
@@ -1665,7 +1725,7 @@ object SymbolicMathSolvers {
         preferSymbolic: Boolean,
         onlyPowers: Boolean = false
     ): MathSolution? {
-        val m = Regex("""^(\d+)\s*!$""").matchEntire(input.trim()) ?: return null
+        val m = FACTORIAL_REGEX.matchEntire(input.trim()) ?: return null
         val n = m.groupValues[1].toIntOrNull() ?: return null
         if (n < 0 || n > 15) return null
 
@@ -1771,9 +1831,10 @@ object SymbolicMathSolvers {
     }
 
     private fun toExactFraction(value: Double): MathEngine.Fraction? {
+        if (!value.isFinite() || abs(value) > 1e9) return null
         for (den in 1L..1000L) {
             val num = (value * den).roundToLong()
-            if (abs(value - num.toDouble() / den.toDouble()) < 1e-7) {
+            if (abs(value - num.toDouble() / den.toDouble()) < 1e-10) {
                 return MathEngine.Fraction(num, den)
             }
         }
